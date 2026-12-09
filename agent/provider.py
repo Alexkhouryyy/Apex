@@ -57,7 +57,10 @@ KNOWN_MODELS = {
     "claude-sonnet-4-6",
     "claude-haiku-4-5",
     "claude-haiku-4-5-20251001",           # legacy alias, kept so old .env files boot
-    # OpenAI
+    # OpenAI Chat Completions model IDs
+    "gpt-6.2-astra", "gpt-6.2-sol",
+    "gpt-6.1-sol", "gpt-6.1-terra",
+    "gpt-6-astra", "gpt-6-sol", "gpt-6-luna",
     "gpt-5.1", "gpt-5", "gpt-5-mini",
     "gpt-4o", "gpt-4o-mini",
     "gpt-4-turbo",
@@ -327,7 +330,8 @@ def _translate_kwargs(kwargs: dict) -> dict:
     out["model"] = kwargs.get("model", "gpt-4o")
     if out["model"] == "deepseek-v4.1-flash":
         out["model"] = "deepseek-flash"
-    out["max_tokens"] = kwargs.get("max_tokens", 4096)
+    limit_field = "max_completion_tokens" if out["model"].startswith(("gpt-5", "gpt-6")) else "max_tokens"
+    out[limit_field] = kwargs.get("max_tokens", 4096)
     # V4.1 Flash defaults to thinking, which requires replaying reasoning_content
     # on every tool turn. This adapter stores portable text/tool history only.
     if out["model"] == "deepseek-flash":
