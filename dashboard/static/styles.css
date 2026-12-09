@@ -564,6 +564,17 @@ label.checkbox { color: var(--text-mute); font-size: 12.5px; display: flex; alig
   margin: 14px 40px 0;
 }
 .hud-frame { text-align: center; min-width: 0; background: none; border: 0; padding: 0; color: inherit; font: inherit; }
+.command-activity { position:relative; z-index:4; margin:0 24px; padding:10px 14px; border:1px solid var(--cmd-line); color:var(--cmd-text); }
+.command-activity summary { cursor:pointer; }
+.command-activity-controls { display:flex; flex-wrap:wrap; align-items:center; gap:14px; margin:12px 0; }
+.command-activity a { color:var(--cmd-text); }
+.command-activity select { max-width:min(70vw,32rem); }
+.command-stage.showing-replay > :not(#command-replay) { visibility:hidden; }
+#command-replay { position:absolute; inset:12px max(5%,16px); z-index:6; background:#101923; color:var(--cmd-text); padding:16px; border-radius:12px; overflow:auto; }
+#command-replay header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+#command-timeline { max-height:18rem; overflow:auto; }
+#command-timeline details { padding:6px 0; }
+#command-timeline p { white-space:pre-wrap; overflow-wrap:anywhere; }
 .command-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:16px 20px;position:relative;z-index:7}
 .command-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border:1px solid var(--cmd-line);border-radius:10px;color:var(--cmd-text);text-decoration:none;background:rgba(8,16,26,.7);font-size:14px}
 .command-actions a:focus-visible,.command-center button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}

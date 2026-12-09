@@ -45,7 +45,7 @@
     if (wsInd && mtLive) {
       const reflect = () => {
         const on = wsInd.classList.contains('ws-on');
-        mtLive.textContent = on ? '● live' : '● offline';
+        mtLive.textContent = wsInd.textContent;
         mtLive.classList.toggle('ws-on', on);
       };
       new MutationObserver(reflect).observe(wsInd, {

@@ -11,15 +11,17 @@ import logging
 import hmac
 import json
 import os
+import sqlite3
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
 import httpx
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request, UploadFile, File
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request, UploadFile, File, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -131,7 +133,24 @@ class ChatStreamer:
 
 
 # === FastAPI app ===
-app = FastAPI(title="Voice Agent Dashboard")
+@asynccontextmanager
+async def dashboard_lifespan(app: FastAPI):
+    # Standalone ASGI startup skips the agent's database initialization.
+    try:
+        from agent import approvals, cortex, devices, relay, skill_forge
+        longterm.init_db()
+        goals.init_db()
+        approvals.init_db()
+        cortex.init_db()
+        devices.init_db()
+        relay.init_db()
+        skill_forge.init_db()
+    except sqlite3.Error:
+        logging.getLogger(__name__).exception("Dashboard storage initialization failed")
+    yield
+
+
+app = FastAPI(title="Voice Agent Dashboard", lifespan=dashboard_lifespan)
 
 from dashboard.companion import router as companion_router
 app.include_router(companion_router)
@@ -375,6 +394,26 @@ def status():
         # a cloud Apex (Railway) has no GPU voice, so Voice mode falls back.
         "voices": {"openai": bool(config.OPENAI_API_KEY)},
     }
+
+
+@app.get("/api/relay/activity")
+def relay_activity(since: int = Query(0, ge=0, le=253402300799)):
+    """Command needs delivery timestamps and outcomes only."""
+    from agent import relay
+    status = relay.status()
+    with longterm._conn() as c:
+        away = None
+        if since > 0:
+            completed = c.execute("SELECT COUNT(*) FROM sessions WHERE ended_at >= ?", (since,)).fetchone()[0]
+            received = c.execute("SELECT COUNT(*) FROM relay_applied WHERE first_seen >= ?", (since,)).fetchone()[0]
+            away = {"completed_sessions": completed, "received_deliveries": received}
+        rows = c.execute("""
+            SELECT kind, status, first_seen, applied_at
+            FROM relay_applied ORDER BY first_seen DESC LIMIT 10
+        """).fetchall()
+    return {"state": status["state"], "pushed_at": status["pushed_at"], "since_visit": away,
+            "deliveries": [dict(zip(("kind", "status", "first_seen", "applied_at"), row))
+                           for row in rows]}
 
 
 # --- Models ---

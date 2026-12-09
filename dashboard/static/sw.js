@@ -1,12 +1,12 @@
 /* Apex service worker — offline app shell + Web Push receiver.
  * Served from the origin root (/sw.js) so its scope covers the whole app.
  */
-const CACHE = 'apex-shell-v48';
+const CACHE = 'apex-shell-v50';
 const SHELL = [
   '/',
-  '/static/styles.css?v=omni32',
+  '/static/styles.css?v=command50',
   '/static/mobile.css?v=omni31',
-  '/static/app.js?v=world3',
+  '/static/app.js?v=command50',
   '/static/world-launch.js?v=world3',
   '/static/world-launch.css?v=world2',
   '/apps',
@@ -15,7 +15,7 @@ const SHELL = [
   '/static/home.css?v=home34',
   '/static/apps.js?v=apps31',
   '/static/apps.css?v=apps31',
-  '/static/voice-mobile.js?v=omni30',
+  '/static/voice-mobile.js?v=command50',
   '/static/cst3d.js?v=omni30',
   '/static/marked.min.js',
   '/static/brand.css?v=brand40',

@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="Apex">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png?v=chevron38">
 <link rel="icon" type="image/svg+xml" href="/static/icons/apex-refined.svg">
-<link rel="stylesheet" href="/static/styles.css?v=omni32">
+<link rel="stylesheet" href="/static/styles.css?v=command50">
 <link rel="stylesheet" href="/static/mobile.css?v=omni31">
 <script src="/static/marked.min.js"></script>
 <script async src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -38,7 +38,7 @@
     <span class="apex-logo" aria-hidden="true"></span>
     <div class="brand-text">
       <div class="brand-title">Apex Agent</div>
-      <div class="brand-sub" id="ws-indicator">offline</div>
+      <div class="brand-sub" id="ws-indicator">Feed connecting</div>
     </div>
   </div>
 
@@ -179,7 +179,7 @@
         <div class="hud-bar"><div class="hud-bar-fill" id="hud-cache-bar"></div></div>
       </div>
       <button type="button" class="hud-frame hud-clickable" id="hud-evo-frame" title="Open Evolution" aria-label="Open Evolution">
-        <div class="hud-label">Self-Improvement · 30d</div>
+        <div class="hud-label">Skill changes · 30d</div>
         <div class="hud-value" id="hud-evo">—</div>
         <div class="hud-meta" id="hud-evo-meta">—</div>
       </button>
@@ -191,7 +191,23 @@
     </div>
 
     <nav class="command-actions" aria-label="Start working"><a href="/code">Open Code</a><a href="/work">Open Work</a><a href="/companion">Talk to Apex</a></nav>
+    <details class="command-activity">
+      <summary>Recent activity</summary>
+      <div id="command-away"></div>
+      <div class="command-activity-controls">
+        <span>Relay · <strong id="command-relay">Loading…</strong> <small id="command-relay-time"></small></span>
+        <a href="/?tab=approvals">Pending approvals · <span id="command-approvals">Loading…</span></a>
+        <button type="button" id="command-refresh">Refresh overview</button>
+        <label>Session replay <select id="command-session"><option value="">Loading…</option></select></label>
+      </div>
+      <ul id="command-deliveries" aria-label="Recent relay deliveries"></ul>
+    </details>
     <div class="command-stage" id="command-stage">
+      <aside id="command-replay" aria-label="Session replay" hidden>
+        <header><strong id="command-replay-title">Session replay</strong>
+          <button type="button" id="command-replay-close">Back to globe</button></header>
+        <div id="command-timeline" aria-live="polite"></div>
+      </aside>
       <div class="orbit-ring orbit-ring-outer"></div>
       <div class="orbit-ring orbit-ring-mid"></div>
       <div class="orbit-ring orbit-ring-inner"></div>
@@ -1001,7 +1017,7 @@
 <header id="mobile-topbar">
   <button id="mt-burger" class="mt-burger" aria-label="Menu">☰</button>
   <div class="mt-title">Apex</div>
-  <div class="mt-live">● offline</div>
+  <div class="mt-live">Feed connecting</div>
 </header>
 <div id="drawer-backdrop"></div>
 <nav id="mobile-tabbar">
@@ -1022,9 +1038,9 @@
 
 <script src="/static/plugins.js?v=plugins44"></script>
 <script src="/static/environment.js?v=environment44"></script>
-<script src="/static/app.js?v=world3"></script>
+<script src="/static/app.js?v=command50"></script>
 <script src="/static/scoped-memory.js"></script>
-<script src="/static/voice-mobile.js?v=omni30"></script>
+<script src="/static/voice-mobile.js?v=command50"></script>
 <script type="module" src="/static/cst3d.js?v=omni30"></script>
 <script src="/static/team.js"></script>
 </body>

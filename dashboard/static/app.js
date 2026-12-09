@@ -121,9 +121,17 @@ async function refreshStatus() {
     const s = await api('/api/status');
     document.getElementById('status-model').textContent = s.model.replace('claude-', '');
     document.getElementById('status-tools').textContent = s.tools_count;
+    document.getElementById('hud-model').textContent = s.model.replace('claude-', '');
+    document.getElementById('hud-systems').textContent =
+      `Agent ${s.agent_ready ? 'ready' : 'offline'} · ${s.tools_count} tools`;
     const h = Math.floor(s.uptime_s / 3600), m = Math.floor((s.uptime_s % 3600) / 60);
     document.getElementById('status-uptime').textContent = `${h}h ${m}m`;
-  } catch (e) {}
+  } catch (error) {
+    for (const id of ['status-model', 'status-tools', 'status-uptime', 'hud-model']) {
+      document.getElementById(id).textContent = '—';
+    }
+    document.getElementById('hud-systems').textContent = 'Status unavailable';
+  }
 }
 // refreshStatus and connectWS are started by boot() after auth check.
 
@@ -142,12 +150,12 @@ function connectWS() {
   params.set('label', deviceLabel());
   ws = new WebSocket(`${proto}://${location.host}/ws/live?${params.toString()}`);
   ws.onopen = () => {
-    wsIndicator.textContent = '● live'; wsIndicator.className = 'brand-sub ws-on';
+    wsIndicator.textContent = 'Feed connected'; wsIndicator.className = 'brand-sub ws-on';
     clearInterval(_wsHeartbeat);
     _wsHeartbeat = setInterval(() => { try { if (ws && ws.readyState === 1) ws.send('ping'); } catch (_) {} }, 25000);
   };
   ws.onclose = () => {
-    wsIndicator.textContent = '● offline'; wsIndicator.className = 'brand-sub ws-off';
+    wsIndicator.textContent = 'Feed offline'; wsIndicator.className = 'brand-sub ws-off';
     clearInterval(_wsHeartbeat);
     setTimeout(connectWS, 3000);
   };
@@ -213,7 +221,6 @@ function connectWS() {
       }
     }
   };
-  setInterval(() => { if (ws.readyState === 1) ws.send('ping'); }, 25000);
 }
 function addFeedItem(msg) {
   const div = document.createElement('div');
@@ -225,7 +232,6 @@ function addFeedItem(msg) {
   feed.prepend(div);
   while (feed.children.length > 250) feed.removeChild(feed.lastChild);
   pushTicker(msg);
-  spawnArc(msg.source);
   registerLiveEvent();
 }
 // === Tab loaders ===
@@ -277,19 +283,7 @@ const FEATURES = [
   { tab: 'constellation', icon: '✦', label: 'Team' },
 ];
 
-// World hub coordinates [lat, lng] — agent activity lights these up
-const HUBS = [
-  [37.77, -122.42], [40.71, -74.0], [51.50, -0.12], [35.68, 139.69],
-  [1.35, 103.82], [-33.87, 151.21], [52.52, 13.40], [19.08, 72.88],
-  [-23.55, -46.63], [55.75, 37.62], [48.85, 2.35], [25.20, 55.27],
-];
-const SRC_COLOR = {
-  stt: '#5fd8ff', tool: '#8a7cff', awareness: '#3ddc97', error: '#ff6a6a',
-  proactive: '#ffb547', event: '#5fd8ff', agent: '#8a7cff',
-};
-
 let globeInstance = null;
-let globeArcs = [];
 let commandInited = false;
 
 // Solar system body definitions
@@ -453,19 +447,7 @@ function initGlobe() {
       .bumpImageUrl('//unpkg.com/three-globe/example/img/earth-topology.png')
       .showAtmosphere(true)
       .atmosphereColor('#5fd8ff')
-      .atmosphereAltitude(0.21)
-      .arcsData(globeArcs)
-      .arcColor('color')
-      .arcAltitude('alt')
-      .arcStroke(0.55)
-      .arcDashLength(0.45)
-      .arcDashGap(0.25)
-      .arcDashAnimateTime(1600)
-      .ringsData(HUBS.slice(0, 4).map(([lat, lng]) => ({ lat, lng })))
-      .ringColor(() => (t => `rgba(95,216,255,${1 - t})`))
-      .ringMaxRadius(4)
-      .ringPropagationSpeed(1.6)
-      .ringRepeatPeriod(1400);
+      .atmosphereAltitude(0.21);
     globeInstance.onGlobeClick((coordinates, event) => {
       if (currentBody === 'earth') window.ApexWorldView?.openFromGlobe(event);
     });
@@ -500,31 +482,6 @@ document.querySelectorAll('script[async][src]').forEach(script => {
   });
 });
 
-function spawnArc(source) {
-  if (!globeInstance) return;
-  const a = HUBS[Math.floor(Math.random() * HUBS.length)];
-  let b = HUBS[Math.floor(Math.random() * HUBS.length)];
-  if (a === b) b = HUBS[(HUBS.indexOf(b) + 1) % HUBS.length];
-  const color = SRC_COLOR[source] || '#5fd8ff';
-  const arc = {
-    startLat: a[0], startLng: a[1], endLat: b[0], endLng: b[1],
-    color: [color, color], alt: 0.18 + Math.random() * 0.22,
-  };
-  globeArcs = [...globeArcs, arc].slice(-14);
-  globeInstance.arcsData(globeArcs);
-  setTimeout(() => {
-    globeArcs = globeArcs.filter(x => x !== arc);
-    if (globeInstance) globeInstance.arcsData(globeArcs);
-  }, 4200);
-}
-
-// Ambient arcs keep the globe alive even when the agent is idle
-setInterval(() => {
-  if (globeInstance && document.getElementById('tab-overview')?.classList.contains('active')) {
-    spawnArc('event');
-  }
-}, 3600);
-
 function pushTicker(msg) {
   const track = document.getElementById('cmd-ticker');
   if (!track) return;
@@ -545,14 +502,82 @@ function startCmdClock() {
   setInterval(tick, 1000);
 }
 
+let previousCommandVisit = 0;
+let commandRefresh = 0;
+let replayRequest = 0;
+
+async function loadCommandReplay() {
+  const request = ++replayRequest;
+  const id = document.getElementById('command-session').value;
+  const timeline = document.getElementById('command-timeline');
+  timeline.replaceChildren();
+  document.getElementById('command-replay').hidden = !id;
+  document.getElementById('command-stage').classList.toggle('showing-replay', Boolean(id));
+  if (!id) return;
+  document.getElementById('command-replay-title').textContent = 'Session #' + id;
+  timeline.textContent = 'Loading recorded steps…';
+  try {
+    const replay = await api('/api/replay/' + encodeURIComponent(id));
+    if (request !== replayRequest) return;
+    const steps = [
+      ...replay.turns.map(turn => ({
+        ts: turn.ts, label: turn.role,
+        detail: typeof turn.content === 'string' ? turn.content : JSON.stringify(turn.content),
+      })),
+      ...replay.usage.map(call => ({
+        ts: call.ts, label: call.call_site,
+        detail: [call.model, call.stop_reason, call.latency_ms + ' ms'].filter(Boolean).join(' · '),
+      })),
+    ].sort((a, b) => a.ts - b.ts);
+    timeline.textContent = steps.length ? '' : 'No steps recorded for this session.';
+    for (const step of steps) {
+      const row = document.createElement('details');
+      const title = document.createElement('summary');
+      title.textContent = fmtTs(step.ts) + ' · ' + step.label;
+      const body = document.createElement('p');
+      body.textContent = step.detail;
+      row.append(title, body);
+      timeline.append(row);
+    }
+  } catch (error) {
+    if (request === replayRequest) timeline.textContent = 'Replay unavailable.';
+  }
+}
+
+function renderCommandSessions(sessions) {
+  const select = document.getElementById('command-session');
+  const previous = select.value;
+  select.replaceChildren(new Option(sessions.length ? 'Choose a session' : 'No recorded sessions', ''));
+  for (const session of sessions) {
+    select.add(new Option(`#${session.id} · ${fmtDate(session.started_at)} · ${session.summary || fmtTs(session.started_at)}`, session.id));
+  }
+  select.value = previous;
+  if (previous && !select.value) loadCommandReplay();
+}
+
 async function loadCommand() {
   if (!commandInited) {
     commandInited = true;
+    previousCommandVisit = Number(localStorage.getItem('apex_command_visit')) || 0;
     buildFeatureOrbit();
     initStarfield();
     initGlobe();
     renderPlanetSelector();
     startCmdClock();
+    document.getElementById('command-refresh').addEventListener('click', () => {
+      loadCommandReplay();
+      refreshStatus();
+      refreshApprovalsBadge();
+      loadCommand();
+    });
+    document.getElementById('command-replay-close').addEventListener('click', () => {
+      const select = document.getElementById('command-session');
+      select.value = '';
+      loadCommandReplay();
+      select.closest('details').open = true;
+      select.focus();
+    });
+    document.getElementById('command-session').addEventListener('change', loadCommandReplay);
     document.getElementById('hud-evo-frame')?.addEventListener('click', () => {
       document.querySelector('.nav-btn[data-tab="evolution"]')?.click();
     });
@@ -561,50 +586,88 @@ async function loadCommand() {
       _qaStrip.addEventListener('submit', e => {
         e.preventDefault();
         const q = _qaStrip.querySelector('input').value.trim();
-        if (!q) return;
+        if (!q || cstRunning) return;
         const qinput = document.getElementById('cst-question');
         if (qinput) qinput.value = q;
         _qaStrip.querySelector('input').value = '';
         document.querySelector('.nav-btn[data-tab="constellation"]')?.click();
+        runConstellation();
       });
     }
   }
-  try {
-    const [tel, goals, mems, tasks, refl, ents, subs, status] = await Promise.all([
-      api('/api/telemetry?days=7'),
-      api('/api/goals?active_only=true'),
-      api('/api/memories?limit=500'),
-      api('/api/tasks'),
-      api('/api/reflections?status=pending'),
-      api('/api/entities?limit=500'),
-      api('/api/subagents'),
-      api('/api/status').catch(() => ({})),
-    ]);
-    document.getElementById('hud-cost').textContent = fmtCost(tel.total_cost_usd);
-    document.getElementById('hud-cost-meta').textContent =
-      fmtNum((tel.total_input_tokens || 0) + (tel.total_output_tokens || 0)) + ' tokens';
-    const cache = (tel.cache_hit_rate || 0) * 100;
-    document.getElementById('hud-cache').textContent = cache.toFixed(1) + '%';
-    document.getElementById('hud-cache-bar').style.width = cache + '%';
-    document.getElementById('hud-calls').textContent = fmtNum(tel.total_calls);
-    document.getElementById('hud-calls-meta').textContent =
-      (tel.by_model || []).length + ' models active';
-    document.getElementById('hud-model').textContent =
-      (status.model || '—').replace('claude-', '');
-    document.getElementById('hud-systems').textContent =
-      `${status.tools_count || 0} tools · ${status.awareness_enabled ? 'aware' : 'idle'}`;
+  if (document.visibilityState === 'visible') {
+    localStorage.setItem('apex_command_visit', String(Math.floor(Date.now() / 1000)));
+  }
+  const generation = ++commandRefresh;
+  async function update(path, render, unavailable) {
+    try {
+      const data = await api(path);
+      if (generation === commandRefresh) render(data);
+    } catch (error) {
+      console.warn('Command dashboard', path, error);
+      if (generation === commandRefresh) unavailable();
+    }
+  }
 
-    const entCount = (ents.nodes || ents || []).length || 0;
-    const runningSubs = Object.values(subs || {}).filter(s => s.status === 'running').length;
-    setBadge('goals', goals.length);
-    setBadge('memories', mems.length);
-    setBadge('entities', entCount);
-    setBadge('reflections', refl.length);
-    setBadge('tasks', tasks.length);
-    setBadge('subagents', runningSubs);
+  const badges = {
+    goals: '/api/goals?active_only=true',
+    memories: '/api/memories?limit=500',
+    tasks: '/api/tasks',
+    reflections: '/api/reflections?status=pending',
+    entities: '/api/entities?limit=500',
+  };
 
-    // Evolution glance — self-improvement at a glance (non-blocking)
-    api('/api/evolution?days=30').then(evo => {
+  await Promise.all([
+    update('/api/telemetry/sessions?limit=10', renderCommandSessions, () => {
+      const select = document.getElementById('command-session');
+      select.replaceChildren(new Option('Sessions unavailable', ''));
+      loadCommandReplay();
+    }),
+    update('/api/relay/activity?since=' + previousCommandVisit, relay => {
+      const away = relay.since_visit;
+      document.getElementById('command-away').textContent = away
+        ? `Since your last visit: ${away.completed_sessions} sessions completed · ${away.received_deliveries} deliveries received`
+        : '';
+      const list = document.getElementById('command-deliveries');
+      list.textContent = relay.deliveries.length ? '' : 'No recorded relay deliveries.';
+      for (const delivery of relay.deliveries) {
+        const row = document.createElement('li');
+        const time = new Date((delivery.applied_at || delivery.first_seen) * 1000);
+        row.textContent = [time.toLocaleString(), delivery.kind, delivery.status].join(' · ');
+        list.append(row);
+      }
+      const states = {off: 'Off', ok: 'Snapshot sent', never_pushed: 'Awaiting first snapshot',
+        unconfigured: 'Setup incomplete', failing: 'Last attempt failed'};
+      document.getElementById('command-relay').textContent = states[relay.state] || 'Unknown';
+      document.getElementById('command-relay-time').textContent = relay.pushed_at
+        ? new Date(relay.pushed_at * 1000).toLocaleString() : '';
+    }, () => {
+      document.getElementById('command-away').textContent = '';
+      document.getElementById('command-deliveries').replaceChildren();
+      document.getElementById('command-relay').textContent = 'Unavailable';
+      document.getElementById('command-relay-time').textContent = '';
+    }),
+    ...Object.entries(badges).map(([key, path]) =>
+      update(path, data => setBadge(key, (data.nodes || data).length), () => setBadge(key, null))),
+    update('/api/telemetry?days=7', tel => {
+      document.getElementById('hud-cost').textContent = fmtCost(tel.total_cost_usd);
+      document.getElementById('hud-cost-meta').textContent =
+        fmtNum((tel.total_input_tokens || 0) + (tel.total_output_tokens || 0)) + ' tokens';
+      const cache = (tel.cache_hit_rate || 0) * 100;
+      document.getElementById('hud-cache').textContent = cache.toFixed(1) + '%';
+      document.getElementById('hud-cache-bar').style.width = cache + '%';
+      document.getElementById('hud-calls').textContent = fmtNum(tel.total_calls);
+      document.getElementById('hud-calls-meta').textContent =
+        (tel.by_model || []).length + ' models active';
+    }, () => {
+      for (const id of ['hud-cost', 'hud-calls', 'hud-cache']) {
+        document.getElementById(id).textContent = 'Unavailable';
+      }
+      document.getElementById('hud-cost-meta').textContent = '';
+      document.getElementById('hud-calls-meta').textContent = '';
+      document.getElementById('hud-cache-bar').style.width = '0%';
+    }),
+    update('/api/evolution?days=30', evo => {
       const s = evo.summary || {};
       const improvements = (s.created || 0) + (s.refined || 0);
       const big = document.getElementById('hud-evo');
@@ -613,8 +676,11 @@ async function loadCommand() {
       if (meta) meta.textContent =
         `✦${s.created || 0} forged · ↻${s.refined || 0} refined · ⤺${s.rolled_back || 0} reverted` +
         ((s.failing_now || 0) > 0 ? ` · ${s.failing_now} failing` : '');
-    }).catch(() => {});
-  } catch (e) { console.error('command', e); }
+    }, () => {
+      document.getElementById('hud-evo').textContent = 'Unavailable';
+      document.getElementById('hud-evo-meta').textContent = '';
+    }),
+  ]);
 }
 
 function chartOpts(scaleOverrides = {}) {
@@ -2693,6 +2759,7 @@ async function _decideApproval(kind, id, decision, btn) {
 
 function _updateApprovalsBadge(n) {
   const badge = document.getElementById('nav-approvals-badge');
+  document.getElementById('command-approvals').textContent = String(n);
   if (!badge) return;
   if (n > 0) { badge.textContent = n; badge.style.display = ''; }
   else { badge.style.display = 'none'; }
@@ -2702,11 +2769,11 @@ function _updateApprovalsBadge(n) {
 async function refreshApprovalsBadge() {
   try {
     const [a, f, w] = await Promise.all([api('/api/pending-actions'), api('/api/forged-tools'),
-                                         api('/api/staged-writes').catch(() => ({writes: []}))]);
+                                         api('/api/staged-writes')]);
     const n = (a.actions || []).length + (f.tools || []).filter(t => t.status === 'pending').length
       + (w.writes || []).filter(x => x.kind !== 'email').length;
     _updateApprovalsBadge(n);
-  } catch (_) {}
+  } catch (_) { document.getElementById('command-approvals').textContent = 'Unavailable'; }
 }
 
 // ============== LEARNING — the honest scoreboard ==============
