@@ -47,6 +47,8 @@ def provider_for(model: str) -> str:
     return "openai"
 
 
+OPENAI_PICKER_MODELS = {"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"}
+
 KNOWN_MODELS = {
     # Anthropic — current generation. Model IDs are complete as written; never
     # append a date suffix (`claude-sonnet-5`, not `claude-sonnet-5-2026...`).
@@ -57,10 +59,8 @@ KNOWN_MODELS = {
     "claude-sonnet-4-6",
     "claude-haiku-4-5",
     "claude-haiku-4-5-20251001",           # legacy alias, kept so old .env files boot
-    # OpenAI Chat Completions model IDs
-    "gpt-6.2-astra", "gpt-6.2-sol",
-    "gpt-6.1-terra",
-    "gpt-6-luna",
+    *OPENAI_PICKER_MODELS,
+    # Older IDs remain valid for existing configurations.
     "gpt-5.1", "gpt-5", "gpt-5-mini",
     "gpt-4o", "gpt-4o-mini",
     "gpt-4-turbo",

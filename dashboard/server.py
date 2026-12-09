@@ -419,7 +419,7 @@ def relay_activity(since: int = Query(0, ge=0, le=253402300799)):
 # --- Models ---
 @app.get("/api/models")
 def list_models():
-    from agent.provider import KNOWN_MODELS, provider_for
+    from agent.provider import KNOWN_MODELS, OPENAI_PICKER_MODELS, provider_for
     have_key = {
         "anthropic": bool(config.ANTHROPIC_API_KEY),
         "openai": bool(config.OPENAI_API_KEY),
@@ -440,6 +440,7 @@ def list_models():
          "available": have_key.get(provider_for(m), False),
          "live": m in live}
         for m in sorted(KNOWN_MODELS | live)
+        if provider_for(m) != "openai" or m in OPENAI_PICKER_MODELS
     ]
     return {
         "current": _agent_ref._model if _agent_ref else config.AGENT_MODEL,

@@ -142,3 +142,18 @@ def test_routed_model_and_client_always_agree(monkeypatch, core):
             f"{provider_for(model)} but the request names a "
             f"{provider_for(routed)} model"
         )
+
+
+def test_openai_picker_only_lists_current_families(monkeypatch):
+    from agent import provider
+    from dashboard.server import list_models
+
+    monkeypatch.setattr(provider, "discover_all", lambda: {
+        "openai": {"gpt-4o", "o3", "gpt-6-sol", "gpt-6.2-astra"},
+        "ollama": {"ollama/custom"},
+    })
+    models = list_models()["models"]
+    assert {m["model"] for m in models if m["provider"] == "openai"} == {
+        "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+    }
+    assert any(m["model"] == "ollama/custom" and m["live"] for m in models)
