@@ -39,7 +39,8 @@
     "@theia/vsx-registry": "1.76.0",
     "@theia/workspace": "1.76.0",
     "@xhmikosr/decompress": "11.1.4",
-    "trash": "10.1.1"
+    "trash": "10.1.1",
+    "decompress": "file:archive-adapter"
   },
   "devDependencies": {
     "@theia/cli": "1.76.0"
@@ -59,7 +60,7 @@
     }
   },
   "overrides": {
-    "decompress": "file:archive-adapter",
+    "decompress": "$decompress",
     "dompurify": "3.5.1",
     "uuid": "11.1.1",
     "@tootallnate/once": "2.0.1",
