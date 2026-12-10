@@ -18,7 +18,8 @@ MARKER = '.apex-bundle.json'
 SOURCES = ('package.json', 'package-lock.json', 'plugins.lock.json',
            'apex-extension/package.json', 'apex-extension/backend.js',
            'apex-extension/frontend.js', 'archive-adapter/package.json',
-           'archive-adapter/index.cjs')
+           'archive-adapter/index.cjs', 'trash-adapter/package.json',
+           'trash-adapter/index.cjs')
 REQUIRED = ('lib/frontend/index.html', 'src-gen/backend/main.js',
             'plugins/.apex-ready.json', 'node_modules/@theia/core/package.json')
 

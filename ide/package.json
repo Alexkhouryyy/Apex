@@ -38,7 +38,8 @@
     "@theia/userstorage": "1.76.0",
     "@theia/vsx-registry": "1.76.0",
     "@theia/workspace": "1.76.0",
-    "@xhmikosr/decompress": "11.1.4"
+    "@xhmikosr/decompress": "11.1.4",
+    "trash": "10.1.1"
   },
   "devDependencies": {
     "@theia/cli": "1.76.0"
@@ -64,6 +65,13 @@
     "@tootallnate/once": "2.0.1",
     "engine.io-client": {
       "ws": "8.23.2"
+    },
+    "@theia/filesystem": {
+      "trash": "file:../../../trash-adapter"
+    },
+    "minimatch@^10.0.0": "11.0.12",
+    "rimraf@5.0.10": {
+      "glob": "14.0.9"
     }
   }
 }

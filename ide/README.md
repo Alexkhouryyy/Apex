@@ -140,3 +140,6 @@ license files. The bundled extensions retain their licenses in their unpacked
 folders. `plugins.lock.json` records their exact provenance and checksums.
 The extractor adapter replaces the vulnerable `decompress` package with
 `@xhmikosr/decompress` 11.1.4 while preserving Theia's CommonJS interface.
+The trash adapter passes each selected path literally to the upstream recycle-bin
+implementation, so characters such as brackets in a filename cannot select neighbors.
+The Windows helper ships with the upstream package in the runtime bundle.
