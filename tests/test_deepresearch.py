@@ -17,11 +17,15 @@ quotes and asserts none of them reach the report.
 from __future__ import annotations
 
 import re
+import sqlite3
+from contextlib import closing
+from copy import deepcopy
+from functools import cache
 
 import pytest
 
 import config
-from agent import deepresearch as dr
+from agent import deepresearch as dr, longterm
 
 
 # ── A synthetic web ───────────────────────────────────────────────────────────
@@ -177,23 +181,40 @@ class _Resp:
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
-    from agent import longterm
     monkeypatch.setattr(longterm, "DB_PATH", str(tmp_path / "r.db"))
     longterm.init_db()
-    dr._ready_for = None
+    monkeypatch.setattr(dr, "_ready_for", None)
     dr.init_db()
     return tmp_path
 
 
+@pytest.fixture(scope="module")
+def deep_snapshot():
+    # Populate lazily from the first result fixture, after offline_http and
+    # the temporary database and model settings are active.
+    with closing(sqlite3.connect(":memory:")) as snapshot:
+        @cache
+        def build():
+            client = FakeClient()
+            out = dr.run("How is grid-scale storage deploying?", depth="deep",
+                         client=client, search_fn=fake_search, fetch_fn=fake_fetch)
+            out["client"] = client
+            with longterm._conn() as source:
+                source.backup(snapshot)
+            return out
+
+        yield build, snapshot
+
+
 @pytest.fixture
-def result(db, monkeypatch):
+def result(db, monkeypatch, offline_http, deep_snapshot):
     monkeypatch.setattr(config, "AGENT_MODEL", "claude-opus-5", raising=False)
     monkeypatch.setattr(config, "PROACTIVE_MODEL", "claude-haiku-4-5", raising=False)
-    client = FakeClient()
-    out = dr.run("How is grid-scale storage deploying?", depth="deep",
-                 client=client, search_fn=fake_search, fetch_fn=fake_fetch)
-    out["client"] = client
-    return out
+    build, snapshot = deep_snapshot
+    out = build()
+    with longterm._conn() as dest:
+        snapshot.backup(dest)
+    return deepcopy(out)
 
 
 # ── Scale ─────────────────────────────────────────────────────────────────────
