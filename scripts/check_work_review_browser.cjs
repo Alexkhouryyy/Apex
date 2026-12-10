@@ -36,11 +36,23 @@ function card(page, id, status) {
 }
 
 async function runFromDialog(page, endpoint) {
-  const [response] = await Promise.all([
-    page.waitForResponse(r => r.url() === endpoint && r.request().method() === 'POST'),
-    page.locator('#d-give').click(),
-  ]);
-  assert.equal(response.status(), 200, await response.text());
+  const submitted = page.waitForResponse(r => r.url() === endpoint && r.request().method() === 'POST')
+    .then(async response => {
+      assert.equal(response.status(), 200, await response.text());
+      const task = await response.json();
+      assert.ok(task.apex_run, 'The handoff must identify its run');
+      return task;
+    });
+  // On a retry the previous Review card can remain visible until the board's
+  // next poll. Wait for the board itself to receive this run's terminal state.
+  const overview = new URL('/api/work', endpoint).href;
+  const reviewed = page.waitForResponse(async response => {
+    if (response.url() !== overview || response.request().method() !== 'GET' || !response.ok()) return false;
+    const [task, board] = await Promise.all([submitted, response.json()]);
+    return board.tasks.some(t => t.id === task.id && t.apex_run === task.apex_run
+      && t.apex_state === 'done' && t.status === 'review');
+  }, {timeout: 45000});
+  await Promise.all([submitted, reviewed, page.locator('#d-give').click()]);
   await page.locator('#detail').waitFor({state: 'hidden'});
 }
 

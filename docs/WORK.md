@@ -36,7 +36,9 @@ credits**) and press **Give to Apex**.
    inside the task's folder (see "Always on, on your plans" below). On API
    credits, it runs its task runner with a spending cap (default $0.50):
    research, then write, then an independent review pass.
-2. It writes the deliverable into its own folder, `%USERPROFILE%\ApexWork\<task>\`.
+2. It writes the deliverable under `ApexWork` in your home directory. Runs with
+   goal checks use `ApexWork/attempts/<task>/<run-id>/` so you can open each
+   draft separately. The task shows the paths to its latest files.
 3. The task comes back as **Apex finished, your review**, with Apex's
    summary, the files it made and what it cost.
 4. **You** decide whether it's done; Apex never marks it done itself.
@@ -65,7 +67,7 @@ Choose **Ask Apex again** to retry. The next API attempt remembers the selected
 goal and gets its own output folder. Expand an earlier attempt to inspect its
 evidence. The comparison shows results that changed and criteria that were
 added or removed. Passing checks leave the task in **Review**. Read the
-deliverable, then mark it **Done** when you accept it. The owner can also accept
+deliverable, then choose **Mark done** when you accept it. The owner can also accept
 a draft with an outstanding check. If another tab starts a newer attempt,
 reopen the task and review that attempt before retrying or accepting.
 
