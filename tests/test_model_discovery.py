@@ -24,10 +24,8 @@ from agent import provider
 @pytest.fixture(autouse=True)
 def clear_cache():
     provider._DISCOVERED.clear()
-    provider._DISCOVERED_AT.clear()
     yield
     provider._DISCOVERED.clear()
-    provider._DISCOVERED_AT.clear()
 
 
 class _Model:
@@ -47,6 +45,12 @@ def _fake_openai(ids):
         models = _Models()
 
         def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
             pass
     return _Client
 
@@ -154,6 +158,50 @@ def test_results_are_cached(monkeypatch):
     assert len(calls) == 1, "discovery hit the network twice for one TTL window"
 
 
+@pytest.mark.parametrize("available", [True, False])
+def test_concurrent_picker_reads_share_one_lookup(monkeypatch, available):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from time import sleep
+
+    readers = 24
+    start = Barrier(readers)
+    calls = []
+
+    def fetch(provider_name, key, base_url):
+        calls.append(provider_name)
+        sleep(0.05)  # Leave the lookup in flight while the other pickers open.
+        if not available:
+            raise ConnectionError("provider unavailable")
+        return {"gpt-load-test"}
+
+    def open_picker(_):
+        start.wait(timeout=10)
+        return provider.discover("openai")
+
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "test")
+    monkeypatch.setattr(provider, "_fetch_model_ids", fetch)
+    with ThreadPoolExecutor(readers) as pool:
+        results = list(pool.map(open_picker, range(readers)))
+    assert calls == ["openai"]
+    assert all(result == ({"gpt-load-test"} if available else set()) for result in results)
+
+
+def test_failed_catalogue_lookup_recovers_after_short_retry(monkeypatch):
+    from unittest.mock import Mock
+
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(provider.time, "monotonic", clock)
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "test")
+    fetch = Mock(side_effect=[ConnectionError(), {"gpt-load-test"}])
+    monkeypatch.setattr(provider, "_fetch_model_ids", fetch)
+    assert provider.discover("openai") == set()
+    assert provider.discover("openai") == set()
+    clock.return_value += provider.DISCOVERY_RETRY_S
+    assert provider.discover("openai") == {"gpt-load-test"}
+    assert fetch.call_count == 2
+
+
 def test_force_bypasses_the_cache(monkeypatch):
     calls = []
 
@@ -166,6 +214,37 @@ def test_force_bypasses_the_cache(monkeypatch):
     provider.discover("openai")
     provider.discover("openai", force=True)
     assert len(calls) == 2
+
+
+def test_failed_refresh_preserves_a_valid_catalogue(monkeypatch):
+    from unittest.mock import Mock
+
+    fetch = Mock(side_effect=[{"gpt-local"}, ConnectionError()])
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "test")
+    monkeypatch.setattr(provider, "_fetch_model_ids", fetch)
+    assert provider.discover("openai") == {"gpt-local"}
+    assert provider.discover("openai", force=True) == set()
+    assert provider.discover("openai") == {"gpt-local"}
+    assert fetch.call_count == 2
+
+
+def test_deepseek_discovery_uses_the_current_endpoint(monkeypatch):
+    gateway = "https://gateway.test/v1"
+    catalogues = {provider.DEEPSEEK_BASE_URL: ["deepseek-public"], gateway: ["deepseek-private"]}
+    queried = []
+
+    def client(*, base_url, **kwargs):
+        queried.append(base_url)
+        return _fake_openai(catalogues[base_url])()
+
+    monkeypatch.setattr(config, "DEEPSEEK_API_KEY", "test")
+    monkeypatch.setattr("openai.OpenAI", client)
+    monkeypatch.setattr(config, "DEEPSEEK_BASE_URL", "")
+    assert provider.discover("deepseek") == {"deepseek-public"}
+    monkeypatch.setattr(config, "DEEPSEEK_BASE_URL", gateway)
+    assert provider.discover("deepseek") == {"deepseek-private"}
+    assert provider.discover("deepseek") == {"deepseek-private"}
+    assert queried == [provider.DEEPSEEK_BASE_URL, gateway]
 
 
 # --- a discovered model must not silently disable the budget cap -------------
