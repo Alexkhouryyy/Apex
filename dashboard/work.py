@@ -7,10 +7,10 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
-import config
-from agent import work
-from dashboard.companion import _check_origin
+from agent import goals, work
+from dashboard.companion import _check_origin, _is_owner
 
 router = APIRouter()
 STATIC = Path(__file__).parent / 'static'
@@ -37,6 +37,8 @@ def _guard(call, *args, **kwargs):
         return call(*args, **kwargs)
     except work.OwnerRequired as exc:
         raise HTTPException(403, str(exc)) from exc
+    except work.ReviewConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except work.WorkError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -47,7 +49,7 @@ async def work_page():
 
 
 @router.get('/api/work')
-async def overview():
+def overview():
     return {'areas': [{'id': a, 'name': work.AREA_NAMES[a]} for a in work.AREAS],
             'projects': work.list_projects(), 'tasks': work.list_tasks(), 'today': work.today_view()}
 
@@ -77,27 +79,38 @@ async def edit_task(tid: int, request: Request):
     body = await _json(request)
     changes = {k: v for k, v in body.items()
                if k in ('title', 'notes', 'due', 'priority', 'area', 'project_id', 'status', 'waiting_on', 'apex_ok')}
-    return _guard(work.update_task, tid, by_owner=_is_owner(request), **changes)
+    if changes.get('status') == 'done' and 'expected_run_id' in body:
+        changes['expected_run_id'] = body['expected_run_id']
+    return await run_in_threadpool(_guard, work.update_task, tid, by_owner=_is_owner(request), **changes)
 
 
 @router.delete('/api/work/tasks/{tid}')
 async def remove_task(tid: int, request: Request):
     _check_origin(request)
-    if not _guard(work.delete_task, tid, by_owner=_is_owner(request)):
+    if not await run_in_threadpool(_guard, work.delete_task, tid, by_owner=_is_owner(request)):
         raise HTTPException(404, 'No such task.')
     return {'deleted': tid}
 
 
 @router.get('/api/work/tasks/{tid}')
-async def one_task(tid: int):
+def one_task(tid: int, request: Request):
     task = work.get_task(tid)
+    if task and task['apex_state'] in ('queued', 'running', 'verifying'):
+        work.sync_apex(tid=tid)
+        task = work.get_task(tid)
     if not task:
         raise HTTPException(404, 'No such task.')
-    return {**task, 'files': work.files_of(task)}
+    owner = _is_owner(request)
+    detail = {**task, 'files': work.files_of(task), 'can_review_checks': owner}
+    if owner:
+        detail['review_attempts'] = work.review_attempts(tid)
+    return detail
 
 
-def _is_owner(request: Request):
-    return not config.DASHBOARD_TOKEN or bool(getattr(request.state, 'is_master', False))
+@router.get('/api/work/review-goals')
+def review_goals(request: Request):
+    _owner(request, 'select completion checks')
+    return {'goals': goals.list_with_completion_checks()}
 
 
 def _owner(request: Request, what: str):
@@ -119,14 +132,16 @@ async def hand_to_apex(tid: int, request: Request):
     from dashboard import server
     if not server._agent_ref:
         raise HTTPException(503, 'Apex is still starting.')
-    return _guard(work.give_to_apex, tid, server._agent_ref, budget, engine=engine)
+    # Omitting the goal on a retry keeps the last choice. An explicit null clears it.
+    selection = {key: body[key] for key in ('goal_id', 'expected_run_id') if key in body}
+    return await run_in_threadpool(_guard, work.give_to_apex, tid, server._agent_ref, budget, engine=engine, **selection)
 
 
 @router.post('/api/work/tasks/{tid}/apex/stop')
 async def stop_apex(tid: int, request: Request):
     await _json(request)
     _owner(request, 'stop Apex')
-    return _guard(work.stop_apex, tid)
+    return await run_in_threadpool(_guard, work.stop_apex, tid)
 
 
 # The always-on agent (agent/work_agent.py). Changing it lets Apex act on its

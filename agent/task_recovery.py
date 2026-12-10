@@ -48,4 +48,5 @@ def continue_run(rid, remaining_task, budget_usd, agent):
         request_hash = hashlib.sha256(json.dumps([rid, reviewed['revision'], remaining_task.strip(), budget_usd]).encode()).hexdigest()
         return team.submit(dict(id='continue_'+request_hash[:48], task=remaining_task.strip(), context=context,
             models=run['models'], roles=[r for r in run['roles'] if r != 'apex'], budget_usd=budget_usd,
-            **({'goal_id':run['goal_id']} if run.get('goal_id') else {})), agent, recovery=recovery)
+            **({'goal_id':run['goal_id']} if run.get('goal_id') else {})), agent,
+            recovery=recovery, workspace=run.get('workspace'))

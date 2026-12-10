@@ -28,8 +28,17 @@ Design rules:
 from __future__ import annotations
 
 import os
+from contextlib import nullcontext
+from pathlib import Path, PureWindowsPath
+import stat
 import time
 from typing import Optional
+
+try:
+    from ntpath import isreserved as _reserved_name
+except ImportError:  # Python 3.11 and 3.12
+    def _reserved_name(name):
+        return PureWindowsPath(name).is_reserved()
 
 from agent import longterm
 
@@ -85,9 +94,9 @@ def add_contract(goal_id: int, kind: str, spec: str, detail: str = "") -> str:
     return f"Contract #{cur.lastrowid} added to goal #{goal_id}: [{kind}] {spec.strip()[:80]}"
 
 
-def list_contracts(goal_id: int) -> list[dict]:
+def list_contracts(goal_id: int, *, db=None) -> list[dict]:
     try:
-        with longterm._conn() as c:
+        with (longterm._conn() if db is None else nullcontext(db)) as c:
             rows = c.execute(
                 "SELECT id, kind, spec, detail FROM goal_contracts WHERE goal_id = ? ORDER BY id",
                 (int(goal_id),),
@@ -149,6 +158,54 @@ def _check_contains(spec: str, detail: str) -> tuple[bool, str]:
         return False, f"check could not run: {e}"
 
 
+def _check_work_file(workspace, kind, spec, detail):
+    """Inspect only a regular deliverable in the folder assigned at handoff."""
+    root = Path(workspace)
+    path = Path(spec.replace("\\", "/"))
+    windows_path = PureWindowsPath(spec)
+    if windows_path.drive and not path.is_absolute():
+        return False, "Path is outside the task folder."
+    try:
+        target = root / path
+        if not target.is_relative_to(root) or ".." in path.parts or root.resolve() != root:
+            return False, "Path is outside the task folder."
+        relative = target.relative_to(root)
+        if any(":" in part or _reserved_name(part) for part in relative.parts):
+            return False, "Expected a regular file in the task folder."
+        resolved = target.resolve()
+        if not resolved.is_relative_to(root):
+            return False, "Path is outside the task folder."
+        info = resolved.stat()
+        if not stat.S_ISREG(info.st_mode):
+            return False, f"Expected a regular file: {relative}"
+        # A file can be replaced while checks run. Validate the opened handle
+        # before reading any bytes, and avoid blocking on a replacement FIFO.
+        extra_flags = getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+        with open(resolved, encoding="utf-8", errors="replace",
+                  opener=lambda name, flags: os.open(name, flags | extra_flags)) as stream:
+            current = os.fstat(stream.fileno())
+            if not os.path.samestat(info, current) or target.resolve() != resolved:
+                return False, f"File changed during verification: {relative}"
+            if kind == FILE_EXISTS:
+                if not current.st_size:
+                    return False, f"Exists but empty: {relative}"
+                return True, f"Exists ({current.st_size} bytes): {relative}"
+            needle = (detail or "").strip()
+            if not needle:
+                return False, "No required substring given."
+            overlap = ""
+            for chunk in iter(lambda: stream.read(max(65536, len(needle))), ""):
+                text = overlap + chunk
+                if needle in text:
+                    return True, f"Found required text in {relative}"
+                overlap = text[1 - len(needle):] if len(needle) > 1 else ""
+        return False, f"Required text was missing from {relative}"
+    except FileNotFoundError:
+        return False, f"Missing file: {spec}"
+    except (OSError, RuntimeError, ValueError):
+        return False, "Could not inspect this file in the task folder."
+
+
 _LLM_SYS = (
     "You are a strict completion auditor. You are given a COMPLETION CRITERION and "
     "EVIDENCE gathered from the user's system. Decide whether the criterion is "
@@ -176,12 +233,13 @@ def _check_llm(spec: str, evidence: str, client=None) -> tuple[bool, str]:
 # --- the gate ----------------------------------------------------------------
 
 def verify(goal_id: int, evidence: str = "", client=None, *, contracts=None,
-           allow_llm: bool = True, before_check=None) -> dict:
+           allow_llm: bool = True, before_check=None, workspace=None, after_check=None) -> dict:
     """Evaluate every contract on a goal and write the evidence ledger.
 
     Returns {contracted, passed, results:[{kind, spec, passed, evidence}]}.
     A goal with no contracts returns contracted=False, passed=True (nothing to
-    disprove) — the caller decides what that means.
+    disprove) — the caller decides what that means. A trusted Work workspace
+    limits checks to local deliverables and records evidence on the run only.
     """
     contracts = list_contracts(goal_id) if contracts is None else contracts
     if not contracts:
@@ -192,24 +250,37 @@ def verify(goal_id: int, evidence: str = "", client=None, *, contracts=None,
         if before_check:
             before_check()
         kind, spec, detail = ct["kind"], ct["spec"], ct.get("detail", "")
-        if kind == COMMAND:
+        deferred = False
+        if workspace is not None and kind == COMMAND:
+            deferred = True
+            ok, ev = False, "Command deferred: the verification sandbox does not contain this task's deliverables."
+        elif workspace is not None and kind in (FILE_EXISTS, CONTAINS):
+            ok, ev = _check_work_file(workspace, kind, spec, detail)
+        elif kind == COMMAND:
             ok, ev = _check_command(spec)
         elif kind == FILE_EXISTS:
             ok, ev = _check_file_exists(spec)
         elif kind == CONTAINS:
             ok, ev = _check_contains(spec, detail)
         elif kind == LLM:
-            if allow_llm:
+            if allow_llm and workspace is None:
                 ok, ev = _check_llm(spec, evidence, client=client)
             else:
+                deferred = True
                 ok, ev = False, "Model judgment deferred: this run does not budget an additional judge call."
         elif kind == MANUAL:
+            deferred = True
             ok, ev = False, "manual confirmation required — a human must close this"
         else:
             ok, ev = False, f"unknown contract kind {kind!r}"
 
         results.append({"contract_id": ct["id"], "kind": kind, "spec": spec,
+                        "status": "pending" if deferred else "passed" if ok else "failed",
                         "passed": ok, "evidence": ev})
+        if after_check:
+            after_check(results)
+        if workspace is not None:
+            continue
         try:
             with longterm._conn() as c:
                 c.execute(

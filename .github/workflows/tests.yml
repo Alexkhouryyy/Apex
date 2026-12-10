@@ -62,6 +62,11 @@ jobs:
         run: |
           export NODE_PATH="$RUNNER_TEMP/ide-browser/node_modules"
           node scripts/check_offline_shell_browser.cjs
+      - name: Work completion checks, retries and owner review
+        shell: bash
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/ide-browser/node_modules"
+          APEX_WORK_REVIEW_ARTIFACTS="$RUNNER_TEMP/ide-acceptance/work-review" node scripts/check_work_review_browser.cjs
       - name: Package and install the Windows IDE bundle
         if: runner.os == 'Windows'
         shell: bash

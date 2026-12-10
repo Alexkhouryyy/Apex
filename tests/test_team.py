@@ -243,3 +243,85 @@ def test_restart_marks_inflight_tool_outcome_unknown(setup, monkeypatch):
     restored=team.get(data['id'])
     assert restored['steps'][0]['status']=='interrupted'
     assert restored['steps'][0]['evidence'][0]['status']=='outcome_unknown'
+
+
+def test_work_run_preserves_checked_rows_through_interrupt_and_continuation(setup, tmp_path, monkeypatch):
+    from agent import goals, task_recovery, verification
+
+    agent, spec = setup
+    folder = tmp_path / 'deliverables'
+    folder.mkdir()
+    (folder / 'first.txt').write_text('actual deliverable', encoding='utf-8')
+    goals.init_db()
+    goals.set_goal('Deliver two files')
+    gid = goals.list_goals()[0]['id']
+    verification.add_contract(gid, 'file_exists', 'first.txt')
+    verification.add_contract(gid, 'file_exists', 'second.txt')
+    # The HTTP/JSON payload cannot supply or override the trusted scope.
+    body = {**spec, 'goal_id': gid, 'workspace': str(tmp_path)}
+    assert 'workspace' not in team.validate(body)
+    run = team.submit(body, agent, workspace=folder)
+    assert run['goal_title'] == 'Deliver two files'
+    assert [r['status'] for r in run['verification']['results']] == ['pending', 'pending']
+    assert team.submit(body, agent, workspace=folder)['contracts'] == run['contracts']
+    with pytest.raises(ValueError, match='another request'):
+        team.submit(body, agent, workspace=tmp_path)
+
+    def specialist(client, **kwargs):
+        message = json.loads(kwargs['messages'][0]['content'])
+        assert message['deliverable_folder'] == str(folder)
+        assert message['completion_contracts'] == run['contracts']
+        return text_response('Finished both files')
+
+    monkeypatch.setattr(team.telemetry, 'create', specialist)
+    cancel = threading.Event()
+    saved_during_checks = []
+    save = team.save
+
+    def stop_after_first(data):
+        save(data)
+        if data['status'] == 'verifying' and data['verification']['results'][0]['status'] == 'passed':
+            saved_during_checks.append(team.get(data['id']))
+            cancel.set()
+
+    monkeypatch.setattr(team, 'save', stop_after_first)
+    team.run(run, agent, cancel)
+    receipt = team.get(run['id'])
+    assert receipt['status'] == 'interrupted' and receipt['verification']['status'] == 'unknown'
+    assert [r['status'] for r in receipt['verification']['results']] == ['passed', 'unknown']
+    evidence = receipt['verification']['results'][0]['evidence']
+    assert 'first.txt' in evidence
+
+    # A process restart from the last verifying write preserves the same evidence.
+    save(saved_during_checks[0])
+    monkeypatch.setattr(team, '_ready', None)
+    restored = team.get(run['id'])
+    assert [r['status'] for r in restored['verification']['results']] == ['passed', 'unknown']
+    assert restored['verification']['results'][0]['evidence'] == evidence
+    task_recovery.review(run['id'], 'Reviewed the first file. Prepare the remaining file.', {})
+    child = task_recovery.continue_run(run['id'], 'Only deliver the remaining file.', .50, agent)
+    assert child['workspace'] == str(folder)
+    assert verification.history(gid) == []
+
+
+def test_worker_start_failure_releases_slot_and_persists_receipt(setup, tmp_path, monkeypatch):
+    from agent import goals, verification
+
+    agent, spec = setup
+    goals.init_db()
+    goals.set_goal('Write the attachment')
+    gid = goals.list_goals()[0]['id']
+    verification.add_contract(gid, 'file_exists', 'attachment.pdf')
+    body = {**spec, 'goal_id': gid}
+    with monkeypatch.context() as patch:
+        def fail():
+            raise RuntimeError('Thread unavailable')
+        patch.setattr(team, 'Thread', lambda **kwargs: NS(start=fail))
+        with pytest.raises(RuntimeError, match='Thread unavailable'):
+            team.submit(body, agent, workspace=tmp_path)
+    failed = team.submit(body, agent, workspace=tmp_path)
+    assert failed['status'] == 'failed' and failed['receipt']['verification_status'] == 'unknown'
+    assert [r['status'] for r in failed['verification']['results']] == ['unknown']
+    assert all(step['status'] == 'skipped' for step in failed['steps'])
+    assert not team.stop(failed['id'])
+    assert team.submit({**spec, 'id':'another_task_after_failure'}, agent)['status'] == 'queued'

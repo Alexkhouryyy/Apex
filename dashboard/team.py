@@ -2,13 +2,14 @@
 import json
 from fastapi import APIRouter, HTTPException, Request
 from agent import team
-from dashboard.companion import _check_origin
+from dashboard.companion import _check_origin, _is_owner
 
 router = APIRouter()
 
 @router.get('/api/team')
-async def list_runs():
-    return {'runs': team.recent()}
+async def list_runs(request: Request):
+    owner = _is_owner(request)
+    return {'runs': [r for r in team.recent() if owner or not r.get('workspace')]}
 
 @router.post('/api/team')
 async def submit(request: Request):

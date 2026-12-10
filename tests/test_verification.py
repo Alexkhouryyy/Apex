@@ -181,3 +181,58 @@ def test_verification_is_logged(test_db, tmp_path):
     v.verify(gid)
     hist = v.history(gid)
     assert hist and hist[0]["passed"] is False
+
+
+def test_work_checks_use_only_regular_files_in_the_assigned_folder(test_db, tmp_path, monkeypatch):
+    gid = _mk_goal()
+    folder = tmp_path / "work"
+    folder.mkdir()
+    (folder / "nested").mkdir()
+    report = folder / "nested" / "report.txt"
+    report.write_text("a" * 65535 + "Résumé complete", encoding="utf-8")
+    (folder / "empty").touch()
+    external = tmp_path / "outside.txt"
+    external.write_text("Elsewhere", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    criteria = [
+        ("contains", "nested/report.txt", "Résumé complete"),
+        ("file_exists", str(report), ""),
+        ("file_exists", "outside.txt", ""),
+        ("contains", str(external), "Elsewhere"),
+        ("contains", "../outside.txt", "Elsewhere"),
+        ("file_exists", "nested", ""),
+        ("file_exists", "empty", ""),
+        ("command", "echo check", ""),
+        ("llm", "Looks correct", ""),
+        ("manual", "Owner accepts draft", ""),
+    ]
+    for kind, spec, detail in criteria:
+        v.add_contract(gid, kind, spec, detail)
+    monkeypatch.setattr(v, "_check_command", lambda *a: pytest.fail("Work ran a command"))
+    monkeypatch.setattr(v, "_check_llm", lambda *a, **kw: pytest.fail("Work invoked a judge"))
+    result = v.verify(gid, workspace=folder)
+    assert not result["passed"]
+    assert [r["status"] for r in result["results"]] == [
+        "passed", "passed", "failed", "failed", "failed", "failed", "failed",
+        "pending", "pending", "pending",
+    ]
+    assert all(row["evidence"] for row in result["results"])
+    assert v.history(gid) == []
+
+
+def test_work_check_rejects_external_symlink_and_replaced_folder(test_db, tmp_path):
+    gid = _mk_goal()
+    folder = tmp_path / "task"
+    folder.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "report").write_text("ready", encoding="utf-8")
+    try:
+        (folder / "report").symlink_to(other / "report")
+    except OSError as exc:
+        pytest.skip(f"File symlinks unavailable: {exc}")
+    v.add_contract(gid, "contains", "report", "ready")
+    assert not v.verify(gid, workspace=folder)["passed"]
+    folder.rename(tmp_path / "old")
+    folder.symlink_to(other, target_is_directory=True)
+    assert not v.verify(gid, workspace=folder)["passed"]

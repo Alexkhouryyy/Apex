@@ -27,10 +27,12 @@ import functools
 import re
 import threading
 import time
+import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from agent import longterm
+from agent import longterm, work_review
+from agent.state_lock import writer
 
 AREAS = ('job', 'studies', 'business', 'software', 'other')
 AREA_NAMES = {'job': 'Job & clients', 'studies': 'Studies', 'business': 'Business', 'software': 'Software', 'other': 'Other'}
@@ -51,14 +53,23 @@ class OwnerRequired(WorkError):
     pass
 
 
-_mutation_lock = threading.RLock()
+class ReviewConflict(WorkError):
+    pass
+
+
+_UNSET = object()
+
+
+def _check_expected(task, expected):
+    if expected is not _UNSET and expected != task['apex_run']:
+        raise ReviewConflict('This task has a different attempt. Refresh and review it first.')
 
 
 def _mutation(call):
-    """Keep authorization and mutation together, including project linking."""
+    """Serialize Work mutations, including the handoff to a separate Team transaction."""
     @functools.wraps(call)
     def serialized(*args, **kwargs):
-        with _mutation_lock:
+        with writer(str(longterm.DB_PATH) + '.work-handoff', timeout=30):
             return call(*args, **kwargs)
     return serialized
 
@@ -75,6 +86,7 @@ def _require_owner(by_owner):
 
 def init_db() -> None:
     with longterm._conn() as db:
+        db.execute('BEGIN IMMEDIATE')
         db.execute('''CREATE TABLE IF NOT EXISTS work_projects (
             id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL, name TEXT NOT NULL,
             client TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active',
@@ -89,7 +101,14 @@ def init_db() -> None:
         db.execute('''CREATE TABLE IF NOT EXISTS work_runs (
             id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, engine TEXT NOT NULL, status TEXT NOT NULL,
             started REAL NOT NULL, ended REAL, summary TEXT NOT NULL DEFAULT '')''')
+        db.execute('''CREATE TABLE IF NOT EXISTS work_api_attempts (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, run_id TEXT NOT NULL UNIQUE,
+            started REAL NOT NULL, goal_id INTEGER, goal_title TEXT NOT NULL DEFAULT '',
+            contracts TEXT NOT NULL DEFAULT '[]', folder TEXT NOT NULL DEFAULT '', final TEXT)''')
+        db.execute('CREATE INDEX IF NOT EXISTS work_attempt_task ON work_api_attempts(task_id, seq)')
         cols = {r[1] for r in db.execute('PRAGMA table_info(work_tasks)')}
+        if 'goal_id' not in cols:
+            db.execute('ALTER TABLE work_tasks ADD COLUMN goal_id INTEGER')
         if 'apex_engine' not in cols:
             db.execute("ALTER TABLE work_tasks ADD COLUMN apex_engine TEXT NOT NULL DEFAULT ''")
         if 'apex_ok' not in cols:                      # "Apex can take this on its own" (agent/work_agent.py)
@@ -310,10 +329,20 @@ def add_task(title=None, quick=None, area=None, project_id=None, due=None, prior
 
 
 @_mutation
-def update_task(tid, *, by_owner=True, **changes):
+def update_task(tid, *, by_owner=True, expected_run_id=_UNSET, **changes):
     task = get_task(tid)
     if not task:
         raise WorkError('No such task.')
+    if changes.get('status') == 'done':
+        checked = task.get('goal_id') is not None and task.get('apex_engine') == 'api'
+        if checked and not by_owner:
+            raise OwnerRequired('Only the owner can mark work with completion checks done.')
+        _check_expected(task, expected_run_id)
+        if checked and task['apex_state'] in work_review.ACTIVE:
+            sync_apex(tid=tid)
+            task = get_task(tid)
+            if task['apex_state'] in work_review.ACTIVE:
+                raise ReviewConflict('Wait for the checked attempt to finish or stop it before marking this work done.')
     if changes and (_linked_task(task) or _linked_task({**task, **changes})):
         _require_owner(by_owner)
     fields = {}
@@ -354,6 +383,12 @@ def delete_task(tid, *, by_owner=True):
     if task and _linked_task(task):
         _require_owner(by_owner)
     with longterm._conn() as db:
+        checked = db.execute('SELECT 1 FROM work_api_attempts WHERE task_id=? AND goal_id IS NOT NULL LIMIT 1', (tid,)).fetchone()
+        if checked and not by_owner:
+            raise OwnerRequired('Only the owner can delete work with completion check history.')
+        if task and task['apex_engine'] == 'api' and task['goal_id'] is not None and task['apex_state'] in work_review.ACTIVE:
+            raise ReviewConflict('Stop the checked attempt before deleting this task.')
+        db.execute('DELETE FROM work_api_attempts WHERE task_id=?', (tid,))
         return db.execute('DELETE FROM work_tasks WHERE id=?', (tid,)).rowcount == 1
 
 
@@ -435,39 +470,110 @@ UNAVAILABLE = ('limited', 'signed_out', 'missing')   # the plan couldn't take it
 _live_runs: set[str] = set()          # subscription runs this process is carrying out
 
 
-def give_to_apex(tid, agent, budget_usd=APEX_BUDGET, roles=('researcher', 'coder', 'reviewer'), engine='api'):
-    """Hand a task to Apex: on your Claude or ChatGPT plan (engine='claude' or
-    'chatgpt', no API credits), or the API task runner. Returns the updated task."""
-    from agent import work_engines
+@_mutation
+def review_attempts(tid):
     task = get_task(tid)
     if not task:
         raise WorkError('No such task.')
+    return work_review.attempts(task)
+
+
+@_mutation
+def give_to_apex(tid, agent, budget_usd=APEX_BUDGET, roles=('researcher', 'coder', 'reviewer'),
+                 engine='api', *, goal_id=_UNSET, expected_run_id=_UNSET):
+    """Submit one attempt. Omitting the goal keeps the task's saved choice."""
+    from agent import team, work_engines
     if engine not in work_engines.ENGINES:
         raise WorkError('Choose claude, chatgpt or api.')
+    if goal_id is not _UNSET and goal_id is not None:
+        if type(goal_id) is not int or not 0 < goal_id < 2**63:
+            raise WorkError('Completion goal must be a positive integer ID.')
+        if engine != 'api':
+            raise WorkError('Only API-backed Work can use completion checks.')
+    task = get_task(tid)
+    if not task:
+        raise WorkError('No such task.')
+    _check_expected(task, expected_run_id)
     if task['apex_state'] in ('queued', 'running', 'verifying'):
         raise WorkError('Apex is already working on this task.')
-    folder = WORK_DIR / f"{task['id']}-{_slug(task['title'])}"
-    folder.mkdir(parents=True, exist_ok=True)
-    stamp = int(time.time() * 1000)
-    if engine == 'api':
-        import config
-        from agent import team
-        run_id = f"work_{task['id']}_{stamp}"
-        try:
-            team.submit(dict(id=run_id, task=apex_brief(task, folder), roles=list(roles),
-                             models={r: config.AGENT_MODEL for r in (*roles, 'apex')}, budget_usd=budget_usd), agent)
-        except (ValueError, RuntimeError) as exc:
-            raise WorkError(str(exc)) from exc
-    else:
+    selected = task['goal_id'] if goal_id is _UNSET else goal_id
+    goal, contracts = '', []
+    if engine == 'api' and selected is not None:
+        from agent import goals, verification
+        goals.init_db()
+        with longterm._conn() as db:
+            row = db.execute('SELECT title FROM goals WHERE id=?', (selected,)).fetchone()
+        if not row:
+            raise WorkError('Completion goal does not exist.')
+        goal = row[0]
+        contracts = verification.list_contracts(selected)
+        if not contracts:
+            raise WorkError('Add completion contracts to that goal before linking it to a Work task.')
+    if engine != 'api':
         signed = work_engines.check(engine)
         if not signed['ok']:
             raise WorkError(f"Your {work_engines.NAMES[engine]} {signed['why']}. {signed['how']}")
-        run_id = f"cli-{engine}-{task['id']}-{stamp}"
-        with longterm._conn() as db:
+    work_review.legacy(task)
+    token = uuid.uuid4().hex
+    run_id = f"work_{tid}_{token}" if engine == 'api' else f"cli-{engine}-{tid}-{token}"
+    folder = WORK_DIR.resolve() / f"{tid}-{_slug(task['title'])}"
+    if engine == 'api' and selected is not None:
+        # Keep checked files out of the normal folder, which plan runs list recursively.
+        folder = folder.parent / 'attempts' / folder.name / run_id
+        if folder.resolve() != folder:
+            raise WorkError('The output folder must stay inside the Work directory.')
+        folder.mkdir(parents=True, exist_ok=False)
+    else:
+        folder.mkdir(parents=True, exist_ok=True)
+    prompt = apex_brief(task, folder)
+    revision = ''
+    if engine == 'api' and selected is not None:
+        previous = work_review.previous_checked(tid)
+        if previous and previous['folder']:
+            source = Path(previous['folder'])
+            if source.is_absolute() and source.resolve() == source and source.is_relative_to(WORK_DIR.resolve()):
+                revision = (f"Review the previous attempt's deliverables in `{source}` before revising. "
+                            f"Leave that folder unchanged. Write the complete revised deliverables into `{folder}`.")
+                outstanding = [f"- {c['kind']} {c['spec'][:160]}: {c['status']}. {c['evidence'][:200]}"
+                               for c in previous['checks'] if c['status'] != 'passed']
+                if outstanding:
+                    revision += '\nOutstanding checks from that attempt:\n' + '\n'.join(outstanding)[:1800]
+    started = time.time()
+    with longterm._conn() as db:
+        if engine == 'api':
+            work_review.link(db, tid, run_id, started, selected, goal, contracts, folder)
+        else:
             db.execute("INSERT INTO work_runs (id, task_id, engine, status, started) VALUES (?,?,?,'running',?)",
-                       (run_id, task['id'], engine, time.time()))
+                       (run_id, tid, engine, started))
+        db.execute("UPDATE work_tasks SET apex_run=?, apex_state='queued', apex_folder=?, apex_summary='', apex_engine=?, "
+                   "status='doing', goal_id=?, updated=? WHERE id=?", (run_id, str(folder), engine, selected, started, tid))
+    if engine == 'api':
+        import config
+        body = dict(id=run_id, task=prompt, roles=list(roles),
+                    models={r: config.AGENT_MODEL for r in (*roles, 'apex')}, budget_usd=budget_usd)
+        options = {}
+        if selected is not None:
+            body['goal_id'] = selected
+            options['workspace'] = folder
+            if revision:
+                body['context'] = revision
+        try:
+            team.submit(body, agent, **options)
+        except Exception as exc:
+            # Rejected validation or a busy Team must leave the previous task,
+            # goal choice and review history intact. A durably accepted run stays linked.
+            if not team.get(run_id):
+                _undo_handoff(task, run_id)
+                if selected is not None:
+                    try:
+                        folder.rmdir()  # Only our newly allocated, still-empty attempt directory.
+                    except OSError:
+                        pass
+            if isinstance(exc, (ValueError, RuntimeError)):
+                raise WorkError(str(exc)) from exc
+            raise
+    else:
         _live_runs.add(run_id)
-        prompt = apex_brief(task, folder)
 
         def carry_out():
             try:
@@ -490,14 +596,26 @@ def give_to_apex(tid, agent, budget_usd=APEX_BUDGET, roles=('researcher', 'coder
                            (result['status'], time.time(), result['summary'][:4000], run_id))
             _live_runs.discard(run_id)
             sync_apex()
-    with longterm._conn() as db:
-        db.execute("UPDATE work_tasks SET apex_run=?, apex_state='queued', apex_folder=?, apex_summary='', apex_engine=?, "
-                   "status='doing', updated=? WHERE id=?", (run_id, str(folder), engine, time.time(), tid))
-    if engine != 'api':
-        threading.Thread(target=carry_out, daemon=True, name=f'ApexWork-{engine}').start()
+        try:
+            threading.Thread(target=carry_out, daemon=True, name=f'ApexWork-{engine}').start()
+        except RuntimeError:
+            _live_runs.discard(run_id)
+            _undo_handoff(task, run_id)
+            raise
     return get_task(tid)
 
 
+def _undo_handoff(task, rid):
+    with longterm._conn() as db:
+        db.execute('DELETE FROM work_api_attempts WHERE run_id=?', (rid,))
+        db.execute('DELETE FROM work_runs WHERE id=?', (rid,))
+        db.execute('''UPDATE work_tasks SET apex_run=?,apex_state=?,apex_folder=?,apex_summary=?,apex_engine=?,
+                      status=?,goal_id=?,updated=? WHERE id=? AND apex_run=?''',
+                   (task['apex_run'], task['apex_state'], task['apex_folder'], task['apex_summary'], task['apex_engine'],
+                    task['status'], task['goal_id'], task['updated'], task['id'], rid))
+
+
+@_mutation
 def stop_apex(tid):
     """Stop Apex working on a task. What it wrote so far stays in the folder."""
     task = get_task(tid)
@@ -546,7 +664,10 @@ def _run_outcome(run_id):
     from agent import team
     run = team.get(run_id)
     if not run or run['status'] in ('queued', 'running', 'verifying', 'stopping'):
+        if not run:
+            work_review.finish(run_id, None)
         return None if run else ('failed', 'The run record is missing.', 0)
+    work_review.finish(run_id, run)
     apex_step = next((s for s in reversed(run['steps']) if s['result']), None)
     return (run['status'], (apex_step['result'] if apex_step else run.get('error') or ''), run.get('cost_usd') or 0)
 
@@ -578,13 +699,20 @@ def _code_outcome(run_id):
     return ('done', code_studio.outcome_text(sid), 0)
 
 
-def sync_apex():
+def sync_apex(tid=None):
     """Bring each run's outcome onto its task. Finished work waits for the
     owner's review; anything else goes back to them. A plan that hit its usage
     limit (or isn't signed in) puts the task back untried, so it can go to the
     other plan."""
     with longterm._conn() as db:
-        rows = db.execute("SELECT id, apex_run FROM work_tasks WHERE apex_state IN ('queued','running','verifying')").fetchall()
+        sql = "SELECT id, apex_run FROM work_tasks WHERE apex_state IN ('queued','running','verifying')"
+        rows = db.execute(sql + (' AND id=?' if tid is not None else ''), (tid,) if tid is not None else ()).fetchall()
+    if rows:
+        _sync_rows(rows)
+
+
+@_mutation
+def _sync_rows(rows):
     for tid, run_id in rows:
         outcome = _run_outcome(run_id)
         if outcome is None:
@@ -597,7 +725,12 @@ def sync_apex():
                        'status': 'review' if state == 'done' else 'todo'}
         changes['updated'] = time.time()
         with longterm._conn() as db:
-            db.execute(f"UPDATE work_tasks SET {', '.join(k + '=?' for k in changes)} WHERE id=?", (*changes.values(), tid))
+            # A second poll can finish after the owner has reviewed the task.
+            assignments = ["status=CASE WHEN status='done' THEN status ELSE ? END" if key == 'status' else key + '=?'
+                           for key in changes]
+            db.execute(f"UPDATE work_tasks SET {', '.join(assignments)} "
+                       "WHERE id=? AND apex_run=? AND apex_state IN ('queued','running','verifying')",
+                       (*changes.values(), tid, run_id))
 
 
 def files_of(task) -> list[str]:

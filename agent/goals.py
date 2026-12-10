@@ -106,6 +106,23 @@ def list_goals(active_only: bool = True, horizon: Optional[str] = None) -> list[
     return goals
 
 
+def list_with_completion_checks() -> list[dict]:
+    """Goal choices for Work, including the criteria the owner is choosing."""
+    init_db()
+    with longterm._conn() as db:
+        rows = db.execute("""
+            SELECT g.id, g.title, c.id, c.kind, c.spec, c.detail
+            FROM goals AS g JOIN goal_contracts AS c ON c.goal_id = g.id
+            ORDER BY g.created_at DESC, g.id DESC, c.id
+        """).fetchall()
+    choices = {}
+    for goal_id, title, check_id, kind, spec, detail in rows:
+        if goal_id not in choices:
+            choices[goal_id] = {'id': goal_id, 'title': title, 'checks': []}
+        choices[goal_id]['checks'].append({'id': check_id, 'kind': kind, 'spec': spec, 'detail': detail})
+    return list(choices.values())
+
+
 def update_goal(goal_id: int, status: Optional[str] = None, progress_note: Optional[str] = None,
                 score: Optional[int] = None, evidence: str = "", _force: bool = False) -> str:
     now = time.time()
