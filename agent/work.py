@@ -101,10 +101,14 @@ def init_db() -> None:
         db.execute('''CREATE TABLE IF NOT EXISTS work_runs (
             id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, engine TEXT NOT NULL, status TEXT NOT NULL,
             started REAL NOT NULL, ended REAL, summary TEXT NOT NULL DEFAULT '')''')
+        db.execute('''CREATE TABLE IF NOT EXISTS work_api_attempts (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, run_id TEXT NOT NULL UNIQUE,
+            started REAL NOT NULL, goal_id INTEGER, goal_title TEXT NOT NULL DEFAULT '',
+            contracts TEXT NOT NULL DEFAULT '[]', folder TEXT NOT NULL DEFAULT '', final TEXT)''')
+        db.execute('CREATE INDEX IF NOT EXISTS work_attempt_task ON work_api_attempts(task_id, seq)')
         cols = {r[1] for r in db.execute('PRAGMA table_info(work_tasks)')}
         if 'goal_id' not in cols:
             db.execute('ALTER TABLE work_tasks ADD COLUMN goal_id INTEGER')
-        work_review.init_db(db)
         if 'apex_engine' not in cols:
             db.execute("ALTER TABLE work_tasks ADD COLUMN apex_engine TEXT NOT NULL DEFAULT ''")
         if 'apex_ok' not in cols:                      # "Apex can take this on its own" (agent/work_agent.py)
@@ -482,7 +486,7 @@ def give_to_apex(tid, agent, budget_usd=APEX_BUDGET, roles=('researcher', 'coder
     if engine not in work_engines.ENGINES:
         raise WorkError('Choose claude, chatgpt or api.')
     if goal_id is not _UNSET and goal_id is not None:
-        if type(goal_id) is not int or goal_id <= 0:
+        if type(goal_id) is not int or not 0 < goal_id < 2**63:
             raise WorkError('Completion goal must be a positive integer ID.')
         if engine != 'api':
             raise WorkError('Only API-backed Work can use completion checks.')
@@ -514,8 +518,8 @@ def give_to_apex(tid, agent, budget_usd=APEX_BUDGET, roles=('researcher', 'coder
     run_id = f"work_{tid}_{token}" if engine == 'api' else f"cli-{engine}-{tid}-{token}"
     folder = WORK_DIR.resolve() / f"{tid}-{_slug(task['title'])}"
     if engine == 'api' and selected is not None:
-        # A checked retry must not pass on a previous attempt's deliverables.
-        folder = folder / run_id
+        # Keep checked files out of the normal folder, which plan runs list recursively.
+        folder = folder.parent / 'attempts' / folder.name / run_id
         if folder.resolve() != folder:
             raise WorkError('The output folder must stay inside the Work directory.')
         folder.mkdir(parents=True, exist_ok=False)

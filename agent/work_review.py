@@ -6,14 +6,6 @@ from agent import longterm
 ACTIVE = ('queued', 'running', 'verifying', 'stopping')
 
 
-def init_db(db):
-    db.execute('''CREATE TABLE IF NOT EXISTS work_api_attempts (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, run_id TEXT NOT NULL UNIQUE,
-        started REAL NOT NULL, goal_id INTEGER, goal_title TEXT NOT NULL DEFAULT '',
-        contracts TEXT NOT NULL DEFAULT '[]', folder TEXT NOT NULL DEFAULT '', final TEXT)''')
-    db.execute('CREATE INDEX IF NOT EXISTS work_attempt_task ON work_api_attempts(task_id, seq)')
-
-
 def link(db, tid, rid, started, goal_id=None, title='', contracts=(), folder=''):
     db.execute('''INSERT INTO work_api_attempts (task_id,run_id,started,goal_id,goal_title,contracts,folder)
                   VALUES (?,?,?,?,?,?,?) ON CONFLICT(run_id) DO NOTHING''',

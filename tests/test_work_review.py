@@ -201,10 +201,12 @@ def test_legacy_team_run_is_still_visible_after_a_new_handoff(runner):
 def test_refused_or_cleared_goal_preserves_the_previous_review(runner):
     tid = work.add_task(title="Confirm result")["id"]
     goal = goal_with(("manual", "Read result", ""))
-    work.give_to_apex(tid, runner.agent, goal_id=goal)
+    first = work.give_to_apex(tid, runner.agent, goal_id=goal)
+    original_file = Path(first["apex_folder"]) / "previous-draft.md"
+    original_file.write_text("First attempt", encoding="utf-8")
     runner.finish()
     original, = work.review_attempts(tid)
-    for options in [{"goal_id": goal + 100}, {"goal_id": goal, "engine": "claude"}]:
+    for options in [{"goal_id": goal + 100}, {"goal_id": 2**64}, {"goal_id": goal, "engine": "claude"}]:
         with pytest.raises(work.WorkError):
             work.give_to_apex(tid, runner.agent, **options)
         assert work.get_task(tid)["goal_id"] == goal
@@ -212,6 +214,8 @@ def test_refused_or_cleared_goal_preserves_the_previous_review(runner):
 
     task = work.give_to_apex(tid, runner.agent, goal_id=None)
     assert task["goal_id"] is None
+    assert work.files_of(task) == []
+    assert original_file.read_text(encoding="utf-8") == "First attempt"
     runner.finish()
     latest, previous = work.review_attempts(tid)
     assert previous == original and latest["previous_run_id"] == original["run_id"]

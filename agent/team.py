@@ -141,7 +141,7 @@ def validate(body):
     spec = dict(id=rid, task=task.strip(), context=context.strip(), roles=roles, models=chosen, budget_usd=cap)
     if body.get('goal_id') is not None:
         gid = body['goal_id']
-        if type(gid) is not int or gid <= 0:
+        if type(gid) is not int or not 0 < gid < 2**63:
             raise ValueError('Completion goal must be a positive integer ID.')
         spec['goal_id'] = gid
     return spec
