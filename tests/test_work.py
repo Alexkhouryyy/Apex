@@ -175,3 +175,84 @@ def test_only_the_owner_hands_work_to_apex(api, monkeypatch):
     assert client.post(f"/api/work/tasks/{t['id']}/apex", json={}).status_code == 403
     monkeypatch.setattr(config, 'DASHBOARD_TOKEN', '')
     assert client.post(f"/api/work/tasks/{t['id']}/apex", json={'budget_usd': 50}).status_code == 400
+
+
+def test_completion_goal_picker_and_review_are_owner_scoped(api, monkeypatch):
+    from agent import goals, verification
+
+    client, config = api
+    goals.init_db()
+    goals.set_goal('Review release notes')
+    goal_id = goals.list_goals()[0]['id']
+    goals.set_goal('Goal without checks')
+    verification.add_contract(goal_id, 'file_exists', 'notes.md')
+    verification.add_contract(goal_id, 'contains', 'notes.md', 'Known issues')
+    choices = client.get('/api/work/review-goals').json()['goals']
+    assert [(g['id'], g['title']) for g in choices] == [(goal_id, 'Review release notes')]
+    assert [c['kind'] for c in choices[0]['checks']] == ['file_exists', 'contains']
+    assert choices[0]['checks'][1]['detail'] == 'Known issues'
+
+    task = work.add_task('Prepare the draft')
+    path = f"/api/work/tasks/{task['id']}"
+    monkeypatch.setattr(work, 'review_attempts', lambda tid: [{'reason': 'Private run evidence'}])
+    assert client.get(path).json()['review_attempts'] == [{'reason': 'Private run evidence'}]
+    assert 'review_attempts' not in client.get('/api/work').json()['tasks'][0]
+
+    monkeypatch.setattr(config, 'DASHBOARD_TOKEN', 'master')
+    assert client.get('/api/work/review-goals').status_code == 403
+    peer_view = client.get(path).json()
+    assert peer_view['can_review_checks'] is False
+    assert 'review_attempts' not in peer_view
+    assert peer_view['title'] == 'Prepare the draft'
+
+
+def test_handoff_distinguishes_keep_select_and_clear(api, monkeypatch):
+    from dashboard import server
+
+    client, _ = api
+    monkeypatch.setattr(server, '_agent_ref', object())
+    submitted = []
+
+    def capture(tid, agent, budget, **options):
+        submitted.append(options)
+        return {'id': tid}
+
+    monkeypatch.setattr(work, 'give_to_apex', capture)
+    for options in ({}, {'goal_id': 12}, {'goal_id': None}):
+        assert client.post('/api/work/tasks/1/apex', json=options).status_code == 200
+    assert submitted == [{'engine': 'api'}, {'engine': 'api', 'goal_id': 12},
+                         {'engine': 'api', 'goal_id': None}]
+
+
+def test_owner_accepts_the_attempt_they_reviewed(api, monkeypatch):
+    from agent import longterm
+
+    client, config = api
+    task = work.add_task('Review a checked draft')
+    path = f"/api/work/tasks/{task['id']}"
+    run = 'work_checked_second'
+    with longterm._conn() as db:
+        db.execute("""UPDATE work_tasks SET status='review', apex_state='done',
+                      apex_engine='api', goal_id=1, apex_run=? WHERE id=?""", (run, task['id']))
+    monkeypatch.setattr(config, 'DASHBOARD_TOKEN', 'master')
+    accept = {'status': 'done', 'expected_run_id': run}
+    assert client.patch(path, json=accept).status_code == 403
+    monkeypatch.setattr(config, 'DASHBOARD_TOKEN', '')
+    assert client.patch(path, json={**accept, 'expected_run_id': 'work_first'}).status_code == 409
+    assert work.get_task(task['id'])['status'] == 'review'
+    assert client.patch(path, json=accept).json()['status'] == 'done'
+
+
+def test_paired_team_list_omits_scoped_work_evidence(monkeypatch):
+    import config
+    from dashboard import team as team_route
+
+    runs = [{'id': 'team-standalone'}, {'id': 'work-checked', 'workspace': '/private/task'}]
+    monkeypatch.setattr(team_route.team, 'recent', lambda: runs)
+    app = FastAPI()
+    app.include_router(team_route.router)
+    client = TestClient(app)
+    monkeypatch.setattr(config, 'DASHBOARD_TOKEN', '')
+    assert client.get('/api/team').json()['runs'] == runs
+    monkeypatch.setattr(config, 'DASHBOARD_TOKEN', 'master')
+    assert client.get('/api/team').json()['runs'] == [runs[0]]
