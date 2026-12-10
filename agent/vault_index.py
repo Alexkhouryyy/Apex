@@ -121,6 +121,30 @@ def _vault_files() -> list[Path]:
     return [p for p in sorted(root.rglob("*.md")) if ".obsidian" not in p.parts]
 
 
+def _index_revision(conn, path: Path, rel: str, raw: str, digest: str) -> tuple[bool, bool]:
+    """Return (saved, has_embedding) after checking the embedded revision is current."""
+    body = strip_frontmatter(raw)
+    vector = embed_text(path.stem, body)
+    # A slower embedding may finish after a later edit has already been indexed.
+    # Reserve the DB writer only for the final revision check and publication.
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if path.read_text(encoding="utf-8", errors="replace") != raw:
+                return False, False
+        except OSError:
+            return False, False
+        conn.execute(
+            "INSERT INTO vault_index (path, title, folder, content_hash,"
+            " excerpt, embedding, indexed_at) VALUES (?,?,?,?,?,?,?)"
+            " ON CONFLICT(path) DO UPDATE SET title=excluded.title,"
+            " folder=excluded.folder, content_hash=excluded.content_hash,"
+            " excerpt=excluded.excerpt, embedding=excluded.embedding,"
+            " indexed_at=excluded.indexed_at",
+            (rel, path.stem, path.parent.name, digest, excerpt_of(body), vector, time.time()))
+    return True, vector is not None
+
+
 def reindex(*, force: bool = False) -> dict:
     """Bring the index in step with the vault. Returns what it did.
 
@@ -139,31 +163,24 @@ def reindex(*, force: bool = False) -> dict:
             "SELECT path, content_hash FROM vault_index")}
 
         for p in _vault_files():
+            rel = str(p.relative_to(vault.VAULT_DIR))
+            seen.add(rel)
             try:
-                rel = str(p.relative_to(vault.VAULT_DIR))
                 raw = p.read_text(encoding="utf-8", errors="replace")
             except Exception:
                 failed += 1
                 continue
-            seen.add(rel)
             digest = hash_of(raw)
             if not force and known.get(rel) == digest:
                 unchanged += 1
                 continue
 
-            body = strip_frontmatter(raw)
-            title = p.stem
-            vec = embed_text(title, body)
-            if vec is None:
+            saved, has_embedding = _index_revision(c, p, rel, raw, digest)
+            if not saved:
+                failed += 1
+                continue
+            if not has_embedding:
                 no_model += 1
-            c.execute(
-                "INSERT INTO vault_index (path, title, folder, content_hash,"
-                " excerpt, embedding, indexed_at) VALUES (?,?,?,?,?,?,?)"
-                " ON CONFLICT(path) DO UPDATE SET title=excluded.title,"
-                " folder=excluded.folder, content_hash=excluded.content_hash,"
-                " excerpt=excluded.excerpt, embedding=excluded.embedding,"
-                " indexed_at=excluded.indexed_at",
-                (rel, title, p.parent.name, digest, excerpt_of(body), vec, time.time()))
             if rel in known:
                 updated += 1
             else:
@@ -172,11 +189,12 @@ def reindex(*, force: bool = False) -> dict:
         # Notes deleted in Obsidian. Without this, search keeps offering a page
         # that is not there — a retrieval that "works" and points at nothing.
         removed = 0
-        for rel in known:
-            if rel not in seen:
-                c.execute("DELETE FROM vault_index WHERE path = ?", (rel,))
-                removed += 1
-        c.commit()
+        missing = known.keys() - seen
+        if missing:
+            c.execute("BEGIN IMMEDIATE")
+            for rel in missing:
+                if not (vault.VAULT_DIR / rel).exists():
+                    removed += c.execute("DELETE FROM vault_index WHERE path = ?", (rel,)).rowcount
 
     return {"added": added, "updated": updated, "unchanged": unchanged,
             "removed": removed, "failed": failed, "without_embedding": no_model,
@@ -192,20 +210,9 @@ def index_note(path: Path) -> bool:
         raw = Path(path).read_text(encoding="utf-8", errors="replace")
     except Exception:
         return False
-    body = strip_frontmatter(raw)
-    title = Path(path).stem
     with longterm._conn() as c:
-        c.execute(
-            "INSERT INTO vault_index (path, title, folder, content_hash,"
-            " excerpt, embedding, indexed_at) VALUES (?,?,?,?,?,?,?)"
-            " ON CONFLICT(path) DO UPDATE SET title=excluded.title,"
-            " folder=excluded.folder, content_hash=excluded.content_hash,"
-            " excerpt=excluded.excerpt, embedding=excluded.embedding,"
-            " indexed_at=excluded.indexed_at",
-            (rel, title, Path(path).parent.name, hash_of(raw), excerpt_of(body),
-             embed_text(title, body), time.time()))
-        c.commit()
-    return True
+        saved, _ = _index_revision(c, Path(path), rel, raw, hash_of(raw))
+    return saved
 
 
 def forget_note(path: Path) -> None:

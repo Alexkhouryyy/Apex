@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 import config
+from agent.state_lock import vault_writer
 
 VAULT_DIR: Path = Path(getattr(config, "VAULT_PATH", "~/Documents/Apex")).expanduser()
 
@@ -120,33 +121,36 @@ def write_note(
     if links:
         link_section = "## See also\n" + "  ".join(f"[[{l}]]" for l in links) + "\n\n"
 
-    if path.exists():
-        existing = _text_file.read_text(path)
-        # Preserve frontmatter, bump updated date, replace body
-        fm_match = re.match(r"^---\n.*?\n---\n", existing, re.DOTALL)
-        if fm_match:
-            old_fm = fm_match.group(0)
-            new_fm = re.sub(r"updated: \d{4}-\d{2}-\d{2}", f"updated: {today}", old_fm)
-            path.write_text(new_fm + link_section + content.strip() + "\n", encoding='utf-8')
+    with vault_writer(VAULT_DIR):
+        exists = path.exists()
+        existing = _text_file.read_text(path) if exists else ""
+        header = re.match(r"^---\r?\n.*?\r?\n---\r?\n", existing, re.DOTALL)
+        if header:
+            frontmatter = re.sub(r"updated: \d{4}-\d{2}-\d{2}", f"updated: {today}", header.group(0))
         else:
-            path.write_text(_build_frontmatter(title, tags, extra_fm) + link_section + content.strip() + "\n", encoding='utf-8')
-        _after_write(path)
-        return f"Updated note: {path.relative_to(VAULT_DIR)}"
-
-    path.write_text(_build_frontmatter(title, tags, extra_fm) + link_section + content.strip() + "\n", encoding='utf-8')
+            frontmatter = _build_frontmatter(title, tags, extra_fm)
+        _text_file.replace_text(path, frontmatter + link_section + content.strip() + "\n")
     _after_write(path)
-    return f"Created note: {path.relative_to(VAULT_DIR)}"
+    verb = "Updated" if exists else "Created"
+    return f"{verb} note: {path.relative_to(VAULT_DIR)}"
 
 
 def append_note(title: str, text: str, folder: str = "Notes") -> str:
     """Append a paragraph to a note, creating it if missing."""
     _ensure()
     path = _note_path(title, folder)
-    if not path.exists():
-        return write_note(title, text, folder)
-    path.write_text(_text_file.read_text(path).rstrip() + "\n\n" + text.strip() + "\n", encoding='utf-8')
+    with vault_writer(VAULT_DIR):
+        exists = path.exists()
+        if exists:
+            prefix = _text_file.read_text(path).rstrip() + "\n\n"
+        elif getattr(config, "MEMORY_WRITE_APPROVAL", False):
+            return write_note(title, text, folder)
+        else:
+            prefix = _build_frontmatter(title)
+        _text_file.replace_text(path, prefix + text.strip() + "\n")
     _after_write(path)
-    return f"Appended to: {path.relative_to(VAULT_DIR)}"
+    verb = "Appended to" if exists else "Created note"
+    return f"{verb}: {path.relative_to(VAULT_DIR)}"
 
 
 def daily_note_path() -> Path:
@@ -154,11 +158,9 @@ def daily_note_path() -> Path:
     _ensure()
     today = time.strftime("%Y-%m-%d")
     path = VAULT_DIR / "Daily" / f"{today}.md"
-    if not path.exists():
-        path.write_text(
-            _build_frontmatter(today, tags=["daily"]) +
-            f"# {today}\n\n",
-        encoding='utf-8')
+    with vault_writer(VAULT_DIR):
+        if not path.exists():
+            _text_file.replace_text(path, _build_frontmatter(today, tags=["daily"]) + f"# {today}\n\n")
     return path
 
 
@@ -166,7 +168,8 @@ def append_daily(text: str) -> str:
     """Append an observation to today's daily note."""
     path = daily_note_path()
     ts = time.strftime("%H:%M")
-    path.write_text(_text_file.read_text(path).rstrip() + f"\n\n**{ts}** — {text.strip()}\n", encoding='utf-8')
+    with vault_writer(VAULT_DIR):
+        _text_file.replace_text(path, _text_file.read_text(path).rstrip() + f"\n\n**{ts}** — {text.strip()}\n")
     _after_write(path)
     return f"Daily note updated ({path.name})."
 
@@ -229,13 +232,14 @@ def init_vault() -> str:
     old_dir = Path.home() / ".apex" / "memory"
     new_mem_dir = VAULT_DIR / "Memory"
     migrated = []
-    for fname in ("APEX_MEMORY.md", "APEX_USER.md"):
-        old = old_dir / fname
-        new = new_mem_dir / fname
-        if old.exists() and not new.exists():
-            new.write_text(_text_file.read_text(old), encoding='utf-8')
-            old.write_text(f"# Moved\n\nThis file has moved to:\n`{new}`\n", encoding='utf-8')
-            migrated.append(fname)
+    with vault_writer(VAULT_DIR):
+        for fname in ("APEX_MEMORY.md", "APEX_USER.md"):
+            old = old_dir / fname
+            new = new_mem_dir / fname
+            if old.exists() and not new.exists():
+                _text_file.replace_text(new, _text_file.read_text(old))
+                _text_file.replace_text(old, f"# Moved\n\nThis file has moved to:\n`{new}`\n")
+                migrated.append(fname)
 
     note_count = sum(1 for _ in VAULT_DIR.rglob("*.md") if ".obsidian" not in str(_))
     result = f"Vault ready: {VAULT_DIR} ({note_count} notes)"
