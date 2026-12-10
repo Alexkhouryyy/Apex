@@ -155,6 +155,20 @@ def test_the_eraser_takes_the_topmost_mark_first():
     assert [s['kind'] for s in m.items] == ['box']
 
 
+def test_undo_and_redo_keep_duplicate_strokes_in_their_original_layers():
+    marks = Marks()
+    line = stroke('pen', [(10, 10), (20, 20)])
+    other = stroke('box', [(100, 100), (200, 200)])
+    for mark in (line, other, line.copy()):
+        marks.add(mark)
+
+    assert marks.undo() and marks.items == [line, other]
+    assert marks.redo() and marks.items == [line, other, line]
+    assert marks.erase_at((15, 15)) and marks.items == [line, other]
+    assert marks.undo() and marks.items == [line, other, line]
+    assert marks.redo() and marks.items == [line, other]
+
+
 def test_hit_testing_by_kind():
     assert hit(stroke('pen', [(0, 0), (100, 0)]), (50, 8))
     assert not hit(stroke('pen', [(0, 0), (100, 0)]), (50, 40))
@@ -260,6 +274,12 @@ def test_the_focus_is_an_arrow_tip_or_a_marks_centre():
     assert follow.focus_point(FRAME, []) is None
 
 
+def test_pointing_at_a_monitor_edge_uses_its_last_pixel():
+    frame = {'left': -1920, 'top': 0, 'width': 1920, 'height': 1080}
+    arrow = [{'type': 'arrow', 'points': [[0, 0], [1, 1]]}]
+    assert follow.focus_point(frame, arrow) == (-1, 1079)
+
+
 def test_pointing_moves_the_bubble_beside_the_mark_then_back_to_the_pointer():
     now = [0.0]
     moves = []
@@ -310,7 +330,7 @@ def test_numbered_steps_are_visited_in_order_then_back_to_the_pointer():
               {'type': 'arrow', 'points': [[.5, .9], [.5, .5]]},
               {'type': 'label', 'points': [[.5, .9]], 'label': '3'}]
     frame = {'left': 0, 'top': 0, 'width': 1000, 'height': 1000}
-    assert follow.focus_points(frame, shapes) == [(100, 100), (900, 100), (500, 900)]
+    assert follow.focus_points(frame, shapes) == [(100, 100), (899, 100), (500, 899)]
     assert follow.focus_points(frame, shapes[2:3]) == [(500, 500)], 'no steps: the one thing she pointed at'
     now, moves = [0.0], []
     f = follow.Follower(lambda: (50, 50), lambda x, y: AREA, lambda: SIZE,
@@ -322,7 +342,7 @@ def test_numbered_steps_are_visited_in_order_then_back_to_the_pointer():
         for _ in range(40):
             f.tick()
         seen.append(moves[-1])
-    expect = [follow.follow_position(p, SIZE, AREA) for p in [(100, 100), (900, 100), (500, 900), (50, 50)]]
+    expect = [follow.follow_position(p, SIZE, AREA) for p in [(100, 100), (899, 100), (500, 899), (50, 50)]]
     assert seen == expect, 'step 1, step 2, step 3 (5 s each), then the pointer again'
 
 

@@ -101,7 +101,7 @@ class Marks:
             return False
         action = self._done.pop()
         if action[0] == 'add':
-            self.items.remove(action[1])
+            self.items.pop()
         elif action[0] == 'erase':
             self.items.insert(action[1], action[2])
         else:
@@ -116,7 +116,7 @@ class Marks:
         if action[0] == 'add':
             self.items.append(action[1])
         elif action[0] == 'erase':
-            self.items.remove(action[2])
+            self.items.pop(action[1])
         else:
             self.items.clear()
         self._done.append(action)

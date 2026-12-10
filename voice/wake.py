@@ -12,7 +12,6 @@ trades a bit of CPU for zero setup friction.
 """
 import queue
 import threading
-import time
 
 import numpy as np
 
@@ -110,9 +109,9 @@ class WakeWordListener:
                 blocksize=int(config.SAMPLE_RATE * 0.1),
             ):
                 while not self._stop.is_set():
-                    chunks_needed = int(self.window_seconds * 10)  # 100ms blocks
+                    chunks_needed = max(1, int(self.window_seconds * 10))  # 100ms blocks
                     buf = []
-                    for _ in range(chunks_needed):
+                    while len(buf) < chunks_needed:
                         if self._stop.is_set():
                             return
                         try:
@@ -146,6 +145,6 @@ class WakeWordListener:
                                 # Backwards compatible with old no-arg callbacks
                                 self._on_wake()
                         # Brief debounce after wake
-                        time.sleep(0.5)
+                        self._stop.wait(0.5)
         except Exception as e:
             print(f"[Wake] Error: {e}")

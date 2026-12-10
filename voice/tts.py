@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 import threading
 import config
 from voice import interrupt as interrupt_mod
@@ -27,16 +28,15 @@ def speak(text: str, interruptible: bool = True) -> bool:
         return True
 
     with _lock:
-        _speaking.set()
-        interrupt_mod.reset()
+        with ExitStack() as cleanup:
+            _speaking.set()
+            cleanup.callback(_speaking.clear)
+            interrupt_mod.reset()
 
-        engine = _get_pyttsx3() if config.TTS_ENGINE == "pyttsx3" else None
-        stop_watcher = (
-            interrupt_mod.start_listening_for_interrupt(tts_engine=engine)
-            if interruptible else lambda: None
-        )
+            engine = _get_pyttsx3() if config.TTS_ENGINE == "pyttsx3" else None
+            if interruptible:
+                cleanup.callback(interrupt_mod.start_listening_for_interrupt(tts_engine=engine))
 
-        try:
             if config.TTS_ENGINE == "voicebox":
                 _speak_voicebox_or_fallback(text)
             elif config.TTS_ENGINE == "openai" and config.OPENAI_API_KEY:
@@ -45,9 +45,6 @@ def speak(text: str, interruptible: bool = True) -> bool:
                 _speak_elevenlabs(text)
             else:
                 _speak_pyttsx3(text)
-        finally:
-            stop_watcher()
-            _speaking.clear()
 
         return not interrupt_mod.is_interrupted()
 
