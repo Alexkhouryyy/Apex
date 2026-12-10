@@ -11,67 +11,38 @@ hardware. Model-agnostic — Claude, GPT, Gemini, or a local Ollama model, no
 lock-in. One persistent "brain" that every device and channel is a window
 into, not a chat log that forgets you between sessions.
 
-**Something not working?** `python -m tools.doctor` — it checks what is actually running on your machine and every failure says what to run next.
-**Hardware acting up?** `Test-Apex-Hardware.cmd` measures the webcam, hand detection, microphone, speakers, GPU, paging file and both voices, and keeps a dated report ([docs/HARDWARE_CHECK.md](docs/HARDWARE_CHECK.md)).
+## Quickstart
 
-**Work on code:** open `/code`, add a project and choose **Open workspace**.
-Edit files, run a persistent terminal and preview your app before keeping changes.
-The editor works without an AI account; agent builds use your connected coding
-plan. [Code guide](docs/CODE.md) · [Windows acceptance check](docs/CODE-WINDOWS-ACCEPTANCE.md).
-For language intelligence, debugging, tasks, Git and extensions, install the
-optional [Full IDE](ide/README.md) with `Setup-Apex-Code-IDE.cmd`, then choose
-**Full IDE** inside your workspace.
+```bash
+pip install -r requirements.txt
+cp .env.example .env          # then fill in your keys
+python main.py --text         # text mode (no mic/speakers needed)
+```
 
-Take apart software you own to see how it works (REA reverse engineering, owner-only, read-only):
-**[docs/REVERSE.md](docs/REVERSE.md)**.
+`python main.py` alone runs full voice mode. The web dashboard starts
+automatically — watch the console for `[Dashboard] http://127.0.0.1:7860`.
 
-**Use all of it:** one prompt that walks you through every part of Apex, station by station: **[docs/USE_ALL_OF_APEX.md](docs/USE_ALL_OF_APEX.md)**.
+For a health check, run `python -m tools.doctor`. On Windows,
+`Test-Apex-Hardware.cmd` measures camera, microphone, speaker and GPU behavior
+and saves a dated report. [Hardware diagnostics](docs/HARDWARE_CHECK.md)
 
-Full write-up, feature map and honest state: **[docs/APEX_OVERVIEW.md](docs/APEX_OVERVIEW.md)**.
-Where it stands against its own roadmap, judged by success checks rather than
-by whether code exists: **[docs/APEX_BLUEPRINT_STATUS.md](docs/APEX_BLUEPRINT_STATUS.md)**.
-Every feature, dated, as live, tested only, waiting on your setup, or planned:
-**[docs/CAPABILITY_MATRIX.md](docs/CAPABILITY_MATRIX.md)**.
-The roadmap's acceptance test in one command (projects, restart, app write, recovery):
-**[docs/DEMO.md](docs/DEMO.md)**.
-Design physical objects on the board with measured components, reference photos,
-voice requests and checked 3MF/STL exports: **[docs/DESIGN_WORKBENCH.md](docs/DESIGN_WORKBENCH.md)**.
-Outside projects (1,000+ stars) reviewed for three named gaps, each with a verdict:
-**[docs/OPEN_SOURCE_REGISTER.md](docs/OPEN_SOURCE_REGISTER.md)**.
-Optional Chronicle incident recording and safe boundary replay:
-**[docs/research/chronicle-integration.md](docs/research/chronicle-integration.md)**.
-Council proposal/recovery/damage metrics from When Debate Helps:
-**[docs/research/council-readout-integration.md](docs/research/council-readout-integration.md)**.
-Engram's isolated raw-turn versus extracted-memory selection replay is documented in
-**[docs/research/engram-integration.md](docs/research/engram-integration.md)**.
-Word, PowerPoint, Excel and PDF files as sources, and how to check them on your own files:
-**[docs/DOCUMENTS.md](docs/DOCUMENTS.md)**.
-Two real tasks, checked by rules, with what they cost, so you can compare models:
-**[docs/TASKS.md](docs/TASKS.md)**.
-Apex as a full-body character whose mouth follows its voice, instead of the orb:
-**[docs/AVATAR.md](docs/AVATAR.md)**.
-Apex as a photoreal face that lip-syncs its voice, on your GPU:
-Apex as a live photoreal face (Simli), in its own voice, streamed:
-**[docs/LIVE_AVATAR.md](docs/LIVE_AVATAR.md)**.
-Work: tasks and projects for your job, studies, business and software, with a Today view, and tasks you hand to Apex:
-**[docs/WORK.md](docs/WORK.md)**.
-**[docs/VIDEO_AVATAR.md](docs/VIDEO_AVATAR.md)**.
-Designing physical objects and checking they can actually be made:
-**[docs/FORGE.md](docs/FORGE.md)**.
-Generating hypotheses that could be wrong, and recording what happened:
-**[docs/GENESIS.md](docs/GENESIS.md)**.
-What your hands can do on the board — grab, point, throw, swipe, summon:
-**[docs/BOARD_MOVES.md](docs/BOARD_MOVES.md)**.
-Celine — Voice mode, her memory, and "Hey Celly" / Ctrl+Alt+C to look at your screen:
-**[docs/CELINE.md](docs/CELINE.md)**.
-The checks only you can run — voice timing, the relay, the pinch — and what to send back:
-**[docs/PROVE_IT.md](docs/PROVE_IT.md)**.
-Everything only you can run, in one ordered list with time, cost and what to send back:
-**[docs/CHECKLIST.md](docs/CHECKLIST.md)**.
-Your phone asks Apex while the laptop is shut — deploying the relay, from zero:
-**[docs/RELAY_DEPLOY.md](docs/RELAY_DEPLOY.md)**.
-Where Apex goes next — the v2 mission (ownership, invention, trust) and its proofs:
-**[docs/APEX_V2_PLAN.md](docs/APEX_V2_PLAN.md)**.
+Run the Python suite with `python scripts/run_tests.py`. It creates a fresh
+database and vault for each run. You can also pass a single test file, for
+example `python scripts/run_tests.py tests/test_smoke.py` to boot Apex against
+a local scripted model. [Testing guide](docs/TESTING.md)
+
+## Project guides
+
+| What you want to do | Where to start |
+|---|---|
+| Tour Apex and see which features have been verified | [Guided tour](docs/USE_ALL_OF_APEX.md) · [Overview](docs/APEX_OVERVIEW.md) · [Capability matrix](docs/CAPABILITY_MATRIX.md) |
+| Edit and run a project from `/code` | [Code workspace](docs/CODE.md) · [Full IDE setup](ide/README.md) · [Windows acceptance checks](docs/CODE-WINDOWS-ACCEPTANCE.md) |
+| Organize work, read documents or compare models on tasks | [Work and projects](docs/WORK.md) · [Document sources](docs/DOCUMENTS.md) · [Task evaluations](docs/TASKS.md) |
+| Use voice, screen sharing and avatars | [Celine voice mode](docs/CELINE.md) · [Full-body avatar](docs/AVATAR.md) · [Local GPU video avatar](docs/VIDEO_AVATAR.md) · [Streamed Simli avatar](docs/LIVE_AVATAR.md) |
+| Create and inspect objects on the board | [Board gestures](docs/BOARD_MOVES.md) · [Design workbench and exports](docs/DESIGN_WORKBENCH.md) · [Manufacturability checks](docs/FORGE.md) |
+| Use Apex from a phone or verify a device setup | [Deploy a relay](docs/RELAY_DEPLOY.md) · [Hands-on checks](docs/PROVE_IT.md) · [Ordered device checklist](docs/CHECKLIST.md) |
+| Explore the research integrations | [Read-only software analysis](docs/REVERSE.md) · [Hypothesis testing](docs/GENESIS.md) · [Incident replay](docs/research/chronicle-integration.md) · [Council evaluation](docs/research/council-readout-integration.md) · [Memory selection](docs/research/engram-integration.md) |
+| Follow the roadmap and reproduce its acceptance checks | [End-to-end demo](docs/DEMO.md) · [Blueprint status](docs/APEX_BLUEPRINT_STATUS.md) · [Open-source register](docs/OPEN_SOURCE_REGISTER.md) · [v2 roadmap](docs/APEX_V2_PLAN.md) |
 
 ## What it does
 
@@ -107,16 +78,7 @@ Where Apex goes next — the v2 mission (ownership, invention, trust) and its pr
   what worked in a nightly reflection pass, and rolls back changes that
   measurably hurt approval rates.
 
-## Quickstart
-
-```bash
-pip install -r requirements.txt
-cp .env.example .env          # then fill in your keys
-python main.py --text         # text mode (no mic/speakers needed)
-```
-
-`python main.py` alone runs full voice mode. The web dashboard starts
-automatically — watch the console for `[Dashboard] http://127.0.0.1:7860`.
+## Setup options
 
 ### Screen companion
 
@@ -136,9 +98,9 @@ and the live acceptance checklist.
 
 ### Keys
 
-Only `ANTHROPIC_API_KEY` is required. Add `OPENAI_API_KEY` and/or
-`GEMINI_API_KEY` to unlock GPT/Gemini models and the 3-way council. All keys
-live in `.env`, which is gitignored — see **Security** below.
+Set `ANTHROPIC_API_KEY` for the default Claude model. Other hosted models use
+their provider’s key. A local Ollama model uses your running Ollama server.
+Store your keys in the gitignored `.env` file.
 
 ### Switching models
 

@@ -9,8 +9,8 @@ async function getConfig() {
   return { baseUrl: (c.baseUrl || '').replace(/\/$/, ''), token: c.token || '' };
 }
 
-async function apex(path, opts = {}) {
-  const { baseUrl, token } = await getConfig();
+async function apex(path, opts = {}, config) {
+  const { baseUrl, token } = config || await getConfig();
   if (!baseUrl) throw new Error('not configured');
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -75,9 +75,13 @@ async function sendMessage(text) {
   }
 }
 
+let statusRevision = 0;
 async function refreshStatus() {
+  const revision = ++statusRevision;
   const status = $('ax-status');
   const cfg = await getConfig();
+  if (revision !== statusRevision) return;
+  status.className = 'ax-status';
   if (!cfg.baseUrl) {
     $('ax-setup').hidden = false;
     $('ax-form').hidden = true;
@@ -88,11 +92,14 @@ async function refreshStatus() {
   $('ax-setup').hidden = true;
   $('ax-form').hidden = false;
   $('ax-context').hidden = false;
+  status.textContent = 'connecting…';
   try {
-    await apex('/api/status');
+    await apex('/api/status', {}, cfg);
+    if (revision !== statusRevision) return;
     status.textContent = 'connected';
     status.className = 'ax-status ok';
   } catch (e) {
+    if (revision !== statusRevision) return;
     status.textContent = 'offline';
     status.className = 'ax-status err';
   }
@@ -101,13 +108,14 @@ async function refreshStatus() {
 // --- wire up ---
 $('ax-form').addEventListener('submit', (e) => {
   e.preventDefault();
+  if ($('ax-form').hidden || $('ax-send').disabled) return;
   const text = $('ax-input').value.trim();
   if (!text) return;
   $('ax-input').value = '';
   sendMessage(text);
 });
 $('ax-input').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('ax-form').requestSubmit(); }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('ax-form').requestSubmit(); }
 });
 $('ax-options').addEventListener('click', () => chrome.runtime.openOptionsPage());
 $('ax-open-options').addEventListener('click', () => chrome.runtime.openOptionsPage());
@@ -124,4 +132,7 @@ $('ax-send-awareness').addEventListener('click', async () => {
   } catch (_) {}
 });
 
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync' && ('baseUrl' in changes || 'token' in changes)) refreshStatus();
+});
 refreshStatus();

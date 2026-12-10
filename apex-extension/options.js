@@ -13,10 +13,10 @@ $('pair').addEventListener('input', () => {
   if (!v) return;
   try {
     const u = new URL(v);
+    if (!['http:', 'https:'].includes(u.protocol)) return;
     const hash = new URLSearchParams((u.hash || '').replace(/^#/, ''));
-    const token = hash.get('token') || '';
-    $('baseUrl').value = `${u.protocol}//${u.host}`;
-    if (token) $('token').value = token;
+    $('baseUrl').value = u.origin;
+    $('token').value = hash.get('token') || '';
   } catch (_) { /* not a full URL yet */ }
 });
 

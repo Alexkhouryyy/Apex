@@ -48,14 +48,16 @@ function open(stored) {
   assert.equal($('hands-toggle').getAttribute('aria-pressed'),'false');
   $('note-dialog').showModal = function () { this.open = true; };
   $('note-dialog').close = function () { this.open = false; };
+  const backgroundFetch = w.fetch;
+  let workspaceReply = body => {
+    if (body.action === 'note') return new Response(JSON.stringify({detail: 'Storage unavailable'}), {status: 400});
+    return Response.json({message: 'Undone', hands_enabled: false});
+  };
   w.fetch = async (url, opts = {}) => {
-    if(url === '/api/board/workspace' && opts.method === 'POST') posts.push(JSON.parse(opts.body));
-    requests.push({url, body: opts.body ? JSON.parse(opts.body) : null});
-    if (url === '/api/board/workspace') {
-      if (requests.at(-1).body.action === 'note') return new Response(JSON.stringify({detail: 'Storage unavailable'}), {status: 400});
-      return Response.json({message: 'Undone', hands_enabled: false});
-    }
-    return Response.json({files: []});
+    if (url !== '/api/board/workspace' || opts.method !== 'POST') return backgroundFetch(url, opts);
+    const body = JSON.parse(opts.body);
+    requests.push({url, body});
+    return workspaceReply(body);
   };
   const note = {id:'n',kind:'card',title:'<script>unsafe</script>',body:'Actual note',x:.5,y:.5,scale:1,rot:0,content_revision:'original'};
   frame({cards:[note],selection:note});
@@ -93,8 +95,7 @@ function open(stored) {
   $('edit-content').click();assert.equal($('note-title').value,note.title);
   assert.equal($('note-kind').disabled,true);
   $('note-title').value='My edited draft';
-  w.fetch=async(url,opts)=>{
-    const body=JSON.parse(opts.body);requests.push({url,body});
+  workspaceReply=body=>{
     if(body.action==='edit_content')return new Response(JSON.stringify({detail:'Changed in another window'}),{status:409});
     return Response.json({card:{...note,...body}});
   };
@@ -115,7 +116,7 @@ function open(stored) {
   $('add-link').click();assert.equal($('note-kind').value,'link');assert.equal($('note-url-label').hidden,false);
   $('note-title').value='Docs';$('note-url').value='https://example.com';
   let complete;
-  w.fetch=(url,opts)=>new Promise(resolve=>{requests.push({url,body:JSON.parse(opts.body)});complete=resolve;});
+  workspaceReply=()=>new Promise(resolve=>{complete=resolve;});
   $('note-form').dispatchEvent(new w.Event('submit',{cancelable:true,bubbles:true}));await tick();
   assert.equal($('note-title').disabled,true);$('close-note').click();assert.equal($('note-dialog').open,true);
   complete(Response.json({card:link}));await tick();
