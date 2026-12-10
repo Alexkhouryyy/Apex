@@ -70,6 +70,9 @@
       "trash": "file:../../../trash-adapter"
     },
     "minimatch@^10.0.0": "11.0.12",
+    "opfs-worker": {
+      "minimatch": "11.0.12"
+    },
     "rimraf@5.0.10": {
       "glob": "14.0.9"
     }
