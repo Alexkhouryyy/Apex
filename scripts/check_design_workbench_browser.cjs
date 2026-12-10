@@ -72,11 +72,25 @@ let child,browser,page,logs='';
  await page.locator('#design-workbench details summary').click();
  await page.locator('#dw-photo').setInputFiles({name:'reference.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==','base64')});
  await page.waitForSelector('#dw-preview:not([hidden])');
- let chats=0;await page.route('**/api/companion/chat',route=>{chats++;return route.abort();});
- await page.click('#dw-share');
+ let releaseStatus;
+ const statusGate=new Promise(resolve=>{releaseStatus=resolve;});
+ const submissions=[];
+ await page.route('**/api/**',async route=>{
+   const request=route.request();
+   if(request.frame().parentFrame()){
+     if(request.method()==='POST'){submissions.push(new URL(request.url()).pathname);return route.abort();}
+     if(request.url()===url+'/api/status')await statusGate;
+   }
+   return route.continue();
+ });
  const companion=page.frameLocator('#partner-panel iframe');
- await companion.locator('#design-reference-note').waitFor();assert.equal(chats,0,'staging a photo must not submit a prompt');
- await companion.getByRole('button',{name:'Remove',exact:true}).click();await companion.locator('#design-reference-note').waitFor({state:'detached'});
+ try{
+   await Promise.all([page.waitForRequest(r=>r.url()===url+'/api/status'&&r.frame().parentFrame()),page.click('#dw-share')]);
+   await companion.locator('#design-reference-note').waitFor();
+   await companion.getByRole('button',{name:'Remove',exact:true}).click();
+   await companion.locator('#design-reference-note').waitFor({state:'detached'});
+ }finally{releaseStatus();}
+ assert.deepEqual(submissions,[],'staging and removing a local photo must not submit a chat or start voice');
  // Close the partner and verify the reference controls remain usable on smaller screens.
  await page.click('#partner-toggle');
  for(const viewport of[{width:1366,height:768},{width:390,height:844}]){
