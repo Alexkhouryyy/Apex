@@ -359,6 +359,7 @@ class TestBackgroundBrain:
         assert result.stdout.count('deepseek-flash') == 8
 
     def test_existing_key_migration_preserves_memory_and_secrets(self, tmp_path):
+        import os
         import subprocess
         import sys
         import shutil
@@ -372,7 +373,10 @@ class TestBackgroundBrain:
         original = 'DEEPSEEK_API_KEY=sk-test-private\nDB_PATH=C:/memory/old.db\nDASHBOARD_TOKEN=keep-this\nPROACTIVE_MODEL=claude-haiku-4-5\n'
         env = tmp_path / '.env'
         env.write_text(original)
-        result = subprocess.run([sys.executable, str(scripts / 'setup_deepseek.py'), '--use-existing-key'], capture_output=True, text=True, check=True)
+        # Run against the fixture's settings, with shared Apex modules from this checkout.
+        child_env = dict(os.environ, PYTHONPATH=str(root))
+        result = subprocess.run([sys.executable, str(scripts / 'setup_deepseek.py'), '--use-existing-key'],
+                                cwd=tmp_path, env=child_env, capture_output=True, text=True, check=True)
         values = dotenv_values(env)
         assert values['DEEPSEEK_API_KEY'] == 'sk-test-private'
         assert values['DB_PATH'] == 'C:/memory/old.db'

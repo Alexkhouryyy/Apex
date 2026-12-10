@@ -123,29 +123,156 @@ def test_empty_value_is_refused(tmp_path):
     assert env.read_text() == FULL_ENV
 
 
-def test_apex_bat_no_longer_truncates_env():
-    """The batch file must not reacquire the `>` redirect."""
-    bat = (Path(__file__).resolve().parent.parent / "Apex.bat").read_text(errors="replace")
-    # Skip REM lines — the comment explaining this bug necessarily quotes it.
-    code = [ln for ln in bat.splitlines()
-            if not ln.strip().upper().startswith("REM")]
-    offenders = [ln.strip() for ln in code if '>".env"' in ln or ">.env" in ln]
-    assert not offenders, f"Apex.bat truncates .env again: {offenders}"
-    assert "set_env_key.py" in bat
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "cp1252"])
+def test_windows_settings_survive_key_changes(tmp_path, encoding):
+    env = tmp_path / ".env"
+    original = "VOICEBOX_PROFILE=Céline\r\nANTHROPIC_API_KEY=old\r\n"
+    env.write_bytes(original.encode(encoding))
+    assert set_env_key.set_key(env, "ANTHROPIC_API_KEY", "new") == "updated"
+    assert env.read_bytes().decode("utf-8") == original.replace("=old", "=new")
+    assert env.with_suffix(".bak").read_bytes() == original.encode(encoding)
 
 
-def test_apex_bat_accepts_a_deepseek_key():
-    """A DeepSeek install was asked for an Anthropic key on every fresh copy,
-    and an empty answer failed with "[X] Could not write .env". Static checks:
-    there is no cmd.exe in CI, so the branches are asserted, not executed."""
-    bat = (Path(__file__).resolve().parent.parent / "Apex.bat").read_text(errors="replace")
-    check = [l for l in bat.splitlines() if "set \"NEEDKEY=1\"" in l and "findstr /b" in l]
-    assert check and 'DEEPSEEK_API_KEY=.' in check[0] and 'ANTHROPIC_API_KEY=' in check[0], \
-        "the key check must accept a DeepSeek key as well as an Anthropic one"
-    assert "set_env_key.py DEEPSEEK_API_KEY" in bat
-    assert "set_env_key.py AGENT_MODEL deepseek-flash" in bat
-    # An empty paste asks again instead of failing.
-    assert 'if "!APIKEY!"=="" (' in bat and "goto :ask_key" in bat
+def test_unreadable_settings_survive_key_changes(tmp_path):
+    env = tmp_path / ".env"
+    original = b"A=1\n" + "B=2\n".encode("utf-16-le")
+    env.write_bytes(original)
+    with pytest.raises(set_env_key.EnvWriteRefused, match="UTF-8"):
+        set_env_key.set_key(env, "A", "other")
+    assert env.read_bytes() == original
+
+
+@pytest.mark.parametrize("launcher", ["Apex.bat", "Apex.ps1"])
+def test_windows_launchers_use_shared_model_setup(launcher):
+    script = (Path(__file__).resolve().parents[1] / launcher).read_text()
+    assert "-m scripts.setup_model_key" in script
+
+
+@pytest.mark.parametrize("choice,setting", [("1", "DEEPSEEK_API_KEY"), ("2", "ANTHROPIC_API_KEY")])
+def test_first_run_preserves_settings_and_does_not_prompt_again(tmp_path, monkeypatch, choice, setting):
+    from env_file import env_values
+    from scripts import setup_model_key
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+    env = tmp_path / ".env"
+    original = ("VOICEBOX_PROFILE=Céline\n" + FULL_ENV).encode("utf-16")
+    env.write_bytes(original)
+    choices, keys = iter(["", choice]), iter(["", "test!key"])
+    monkeypatch.setattr("builtins.input", lambda _: next(choices))
+    monkeypatch.setattr(setup_model_key, "getpass", lambda _: next(keys))
+    setup_model_key.setup(env)
+    setup_model_key.setup(env)
+    settings = env_values(env)
+    assert settings[setting] == "test!key"
+    if choice == "1":
+        assert settings["AGENT_MODEL"] == "deepseek-flash"
+    assert settings["VOICEBOX_PROFILE"] == "Céline"
+    assert settings["DASHBOARD_TOKEN"] == "test-dashboard-token"
+    assert settings["VAPID_PRIVATE_KEY"] == "test-vapid-private-key"
+    assert env.with_suffix(".bak").read_bytes() == original
+
+
+@pytest.mark.parametrize("model,key,value", [
+    ("ollama/llama3.2", "DEEPSEEK_API_KEY", ""),
+    ("gpt-4o", "OPENAI_API_KEY", "real-test-key"),
+    ("gemini-2.5-flash", "GEMINI_API_KEY", "real-test-key"),
+    ("claude-opus-5", "ANTHROPIC_API_KEY", "real-test-key"),
+])
+def test_configured_model_needs_no_first_run_prompt(tmp_path, monkeypatch, model, key, value):
+    from scripts import setup_model_key
+    for name in ("AGENT_MODEL", key):
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    original = f"AGENT_MODEL={model}\n{key}={value}\n"
+    env.write_text(original)
+    assert setup_model_key.setup(env, check_only=True)
+    assert setup_model_key.setup(env)
+    assert env.read_text() == original and not env.with_suffix(".bak").exists()
+
+
+def test_empty_anthropic_key_only_skips_setup_for_subscription(tmp_path, monkeypatch):
+    from scripts import setup_model_key
+    for name in ("AGENT_MODEL", "ANTHROPIC_API_KEY", "SUBSCRIPTION_ENABLED"):
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    env.write_text("ANTHROPIC_API_KEY=\n")
+    assert not setup_model_key.setup(env, check_only=True)
+    with env.open("a") as stream:
+        stream.write("SUBSCRIPTION_ENABLED=true\n")
+    assert setup_model_key.setup(env, check_only=True)
+
+
+def test_explicit_model_with_template_key_gets_its_own_prompt(tmp_path, monkeypatch):
+    from scripts import setup_model_key
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    env = tmp_path / ".env"
+    template = "AGENT_MODEL=gemini-2.5-flash\nGEMINI_API_KEY=your_gemini_key_here\n"
+    env.write_text(template)
+    assert not setup_model_key.setup(env, check_only=True)
+    assert env.read_text() == template
+
+    def enter_key(prompt):
+        assert "GEMINI_API_KEY" in prompt
+        return "test-only"
+
+    monkeypatch.setattr(setup_model_key, "getpass", enter_key)
+    setup_model_key.setup(env)
+    assert env.read_text() == "AGENT_MODEL=gemini-2.5-flash\nGEMINI_API_KEY=test-only\n"
+
+
+def test_failed_provider_change_leaves_original_settings(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    original = FULL_ENV.encode("utf-16")
+    env.write_bytes(original)
+
+    def fail(source, target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(set_env_key.os, "replace", fail)
+    with pytest.raises(OSError, match="disk full"):
+        set_env_key.set_keys(env, {"AGENT_MODEL": "deepseek-flash", "DEEPSEEK_API_KEY": "test"})
+    assert env.read_bytes() == env.with_suffix(".bak").read_bytes() == original
+    assert set(tmp_path.iterdir()) == {env, env.with_suffix(".bak"), env.with_suffix(".write.lock")}
+
+
+def test_read_only_settings_and_existing_backup_survive(tmp_path):
+    import os
+
+    env = tmp_path / ".env"
+    env.write_bytes(b"MODEL=old\n")
+    backup = env.with_suffix(".bak")
+    backup.write_bytes(b"MODEL=previous\n")
+    env.chmod(0o444)
+    try:
+        if os.access(env, os.W_OK):
+            pytest.skip("Current user can write read-only files")
+        with pytest.raises(PermissionError):
+            set_env_key.set_key(env, "MODEL", "new")
+        assert env.read_bytes() == b"MODEL=old\n"
+        assert backup.read_bytes() == b"MODEL=previous\n"
+    finally:
+        env.chmod(0o644)
+
+
+def test_concurrent_settings_edits_preserve_every_change(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from env_file import env_values
+
+    env = tmp_path / ".env"
+    env.write_text("EXISTING=keep\n")
+    barrier = Barrier(12)
+
+    def update(index):
+        barrier.wait(timeout=10)
+        set_env_key.set_key(env, f"FIELD_{index}", str(index))
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        list(pool.map(update, range(12)))
+    assert env_values(env) == {"EXISTING": "keep", **{f"FIELD_{i}": str(i) for i in range(12)}}
 
 
 def test_batch_files_reach_windows_with_crlf():

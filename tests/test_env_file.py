@@ -52,6 +52,7 @@ def test_a_missing_env_is_empty_not_an_error(tmp_path):
 def test_load_env_sets_the_environment_without_overriding_it(tmp_path, monkeypatch):
     path = tmp_path / '.env'
     path.write_bytes('APEX_TEST_ENV_A=from-file\nAPEX_TEST_ENV_B=from-file\n'.encode('utf-16'))
+    monkeypatch.delenv('PYTHON_DOTENV_DISABLED', raising=False)
     monkeypatch.delenv('APEX_TEST_ENV_A', raising=False)
     monkeypatch.setenv('APEX_TEST_ENV_B', 'from-environment')
     env_file.load_env(path)

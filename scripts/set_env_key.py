@@ -15,11 +15,16 @@ Usage:  python scripts/set_env_key.py ANTHROPIC_API_KEY sk-ant-...
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
+if not __package__:  # Direct CLI invocation, including from another directory.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agent.state_lock import writer
 
 # A key must look like a shell/env identifier. Anything else cannot be read back
 # by dotenv anyway, so writing it would be a silent no-op.
@@ -30,22 +35,7 @@ class EnvWriteRefused(ValueError):
     """The write was refused because it would have corrupted or hijacked .env."""
 
 
-def set_key(env_path: Path, key: str, value: str) -> str:
-    """Insert or replace `key`. Returns what happened, for the caller to print.
-
-    Raises EnvWriteRefused rather than writing something dangerous.
-
-    The newline check is the load-bearing one. This file is written as
-    `newline.join(lines)`, so a value containing a line break does not become a
-    multi-line value — it becomes a SECOND ASSIGNMENT, of any variable the
-    caller names:
-
-        set_key(env, "FOO", "ok\nDASHBOARD_TOKEN=attacker")
-
-    used to produce a .env with the attacker's dashboard token appended. That was
-    close to harmless while the only caller was a command line, and stopped being
-    harmless the moment /api/control/env could reach it over HTTP.
-    """
+def _validate(key: str, value: str) -> None:
     if not isinstance(key, str) or not _KEY_RE.match(key or ""):
         raise EnvWriteRefused(f"{key!r} is not a valid environment variable name")
     if not isinstance(value, str):
@@ -57,44 +47,76 @@ def set_key(env_path: Path, key: str, value: str) -> str:
     if "\x00" in value:
         raise EnvWriteRefused("a NUL byte cannot go in .env")
 
-    if not env_path.exists():
-        env_path.write_text(f"{key}={value}\n", encoding="utf-8", newline="")
-        return "created"
 
-    # Back up before touching a file that may hold unrecoverable secrets.
-    shutil.copy2(env_path, env_path.with_suffix(env_path.suffix + ".bak"))
+def _decode(raw: bytes) -> str:
+    # Read strictly before replacing anything. Windows Notepad and PowerShell
+    # can save the whole file as UTF-16 or ANSI even if most values are ASCII.
+    try:
+        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            original = raw.decode("utf-16")
+        else:
+            try:
+                original = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                original = raw.decode("cp1252")
+    except UnicodeDecodeError as exc:
+        raise EnvWriteRefused("Cannot decode .env. Save it as UTF-8 and retry.") from exc
+    if "\0" in original:
+        raise EnvWriteRefused(".env contains mixed encodings or NUL bytes. Save it as UTF-8 and retry.")
 
-    # newline="" disables universal-newline translation on the way in, so the
-    # file's real line ending is still visible to detect. Without it every file
-    # reads back as \n and CRLF is silently lost.
-    with open(env_path, "r", encoding="utf-8", errors="replace", newline="") as f:
-        original = f.read()
+    return original
+
+
+def set_keys(env_path: Path, settings: dict[str, str]) -> dict[str, str]:
+    """Serialize read, backup and publish across launchers and dashboard writers."""
+    for key, value in settings.items():
+        _validate(key, value)
+    with writer(env_path):
+        return _write_keys(env_path, settings)
+
+
+def _write_keys(env_path: Path, settings: dict[str, str]) -> dict[str, str]:
+    target = env_path.resolve()
+    try:
+        # Require the same write access as an in-place edit before replacing
+        # the backup. On POSIX, rename alone only checks the directory.
+        with target.open("r+b") as current:
+            raw = current.read()
+    except FileNotFoundError:
+        raw = None
+    original = _decode(raw) if raw is not None else ""
     newline = "\r\n" if "\r\n" in original else "\n"
-    lines = original.splitlines()
+    replaced = set()
+    lines = []
+    for line in original.splitlines():
+        key = line.partition("=")[0].strip()
+        if key not in settings:
+            lines.append(line)
+        elif key not in replaced:
+            lines.append(f"{key}={settings[key]}")
+            replaced.add(key)
+    lines.extend(f"{key}={value}" for key, value in settings.items() if key not in replaced)
 
-    out, replaced = [], False
-    for line in lines:
-        stripped = line.lstrip()
-        # Only match a real assignment: `KEY=`. A commented `#KEY=` stays a
-        # comment, and KEY_SOMETHING= is a different variable.
-        if not stripped.startswith("#") and stripped.split("=", 1)[0].strip() == key:
-            if not replaced:
-                out.append(f"{key}={value}")
-                replaced = True
-            # A duplicate assignment further down would win at load time, so
-            # drop it rather than leave the file self-contradicting.
-            continue
-        out.append(line)
+    # Stage in the same directory so an interrupted write leaves .env intact.
+    fd, name = tempfile.mkstemp(dir=target.parent, prefix=f"{target.name}.")
+    staged = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write((newline.join(lines) + newline).encode("utf-8"))
+        if raw is not None:
+            shutil.copymode(target, staged)
+            shutil.copy2(target, env_path.with_suffix(env_path.suffix + ".bak"))
+        os.replace(staged, target)
+    finally:
+        staged.unlink(missing_ok=True)
+    if raw is None:
+        return dict.fromkeys(settings, "created")
+    return {key: "updated" if key in replaced else "added" for key in settings}
 
-    if not replaced:
-        out.append(f"{key}={value}")
 
-    # newline="" again on the way out: the default would translate our "\n" to
-    # os.linesep, turning a deliberate "\r\n" into "\r\r\n" on Windows — the one
-    # platform this script runs on.
-    with open(env_path, "w", encoding="utf-8", newline="") as f:
-        f.write(newline.join(out) + newline)
-    return "updated" if replaced else "added"
+def set_key(env_path: Path, key: str, value: str) -> str:
+    """Insert or replace one setting, collapsing duplicate assignments."""
+    return set_keys(env_path, {key: value})[key]
 
 
 def main(argv=None) -> int:
