@@ -38,8 +38,9 @@ def test_codex_accepts_every_option_apex_uses(real_codex):
 def test_codex_signed_out_and_api_key_sign_ins_are_refused(real_codex, tmp_path):
     got = work_engines.check('chatgpt', fresh=True)
     assert got == {'ok': False, 'why': 'is not signed in', 'how': work_engines.HOW['chatgpt']}
-    subprocess.run([real_codex, 'login', '--with-api-key'], input='sk-dummy-not-a-real-key-0000000000',
-                   capture_output=True, text=True, timeout=60, env={**os.environ})
+    login = subprocess.run([real_codex, 'login', '--with-api-key'], input='sk-dummy-not-a-real-key-0000000000',
+                           capture_output=True, text=True, timeout=60, env={**os.environ})
+    assert login.returncode == 0, 'Codex could not configure the fixture API key'
     got = work_engines.check('chatgpt', fresh=True)
     assert got['ok'] is False and 'API key' in got['why'] and 'sk-' not in got['why']
 

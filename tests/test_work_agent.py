@@ -27,7 +27,7 @@ if sys.argv[1:3] in (['auth', 'status'], ['login', 'status']):
     auth = (here / '{name}.auth').read_text().strip()
     if '{name}' == 'claude':
         print(auth); sys.exit(0 if '"loggedIn": true' in auth else 1)
-    print(auth, file=sys.stderr); sys.exit(0 if auth.startswith('Logged in') else 1)
+    print(auth, file=sys.stderr); sys.exit(0 if auth.startswith(('Logged in', 'API key configured')) else 1)
 if '--help' in sys.argv or '--version' in sys.argv:   # what the real tools print, in short
     extra = (here / '{name}.help').read_text() if (here / '{name}.help').exists() else ''
     print('{name} 9.9 -p --output-format --permission-mode --allowedTools --tools --strict-mcp-config '
@@ -207,11 +207,13 @@ def _alive(pid):
     ('claude', 'claude', 'Error: something odd', False, 'could not read'),
     ('chatgpt', 'codex', 'Logged in using ChatGPT', True, ''),
     ('chatgpt', 'codex', 'Logged in using an API key - sk-proj-***ABCDE', False, 'with an API key, which is not your ChatGPT plan'),
+    ('chatgpt', 'codex', 'API key configured - sk-proj-***ABCDE\nAuthentication is checked when you send a request.',
+     False, 'has an API key configured'),
     ('chatgpt', 'codex', 'Logged in using Amazon Bedrock API key', False, 'not your ChatGPT plan'),
     ('chatgpt', 'codex', 'Not logged in', False, 'not signed in'),
 ])
 def test_only_a_plan_sign_in_counts(fake, engine, name, auth, ok, why):
-    """The real tools' sign-in answers (checked against Claude Code 2.1 and Codex 0.160)."""
+    """Sign-in answers from Claude Code 2.1 and Codex 0.160 and 0.172."""
     fake.auth(name, auth)
     got = work_engines.check(engine)
     assert got['ok'] is ok and why in got['why']
