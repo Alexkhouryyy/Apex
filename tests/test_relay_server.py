@@ -19,6 +19,7 @@ Two classes carry the weight:
 import importlib.util
 import json
 import socket
+import sqlite3
 import threading
 import urllib.error
 import urllib.request
@@ -134,7 +135,6 @@ class TestItCannotReadWhatItStores:
     def test_a_real_sealed_snapshot_survives_the_round_trip(self, server, tmp_path):
         """End to end with Apex's own sealing, since a relay that mangles
         ciphertext by a byte would look fine until the day you needed it."""
-        import sqlite3
         from agent import longterm, relay
         mod, base, tok = server
         db = tmp_path / "brain.db"
@@ -259,6 +259,29 @@ class TestHealth:
         assert set(json.loads(body)) == {"ok"}
 
 
+def test_polling_closes_database_handles(server, monkeypatch):
+    mod, base, tok = server
+    connect = sqlite3.connect
+    opened = []
+    closed = []
+
+    class TrackedConnection(sqlite3.Connection):
+        def close(self):
+            super().close()
+            closed.append(self)
+
+    def tracked_connect(*args, **kwargs):
+        conn = connect(*args, factory=TrackedConnection, **kwargs)
+        opened.append(conn)
+        return conn
+
+    monkeypatch.setattr(mod.sqlite3, "connect", tracked_connect)
+    for _ in range(8):
+        assert _req(base, "/status", token=tok)[0] == 200
+    assert len(opened) == 8
+    assert closed == opened
+
+
 class TestSnapshotStorage:
     def test_missing_snapshot_is_404_not_an_empty_200(self, server):
         """An empty 200 would restore as an empty brain."""
@@ -283,7 +306,6 @@ class TestSnapshotStorage:
         mod, base, tok = server
         for i in range(3):
             _req(base, "/snapshot", "PUT", f"v{i}".encode(), tok)
-        import sqlite3
         with sqlite3.connect(tmp_path / "relay.db") as c:
             assert c.execute("SELECT COUNT(*) FROM snapshot").fetchone()[0] == 1
 
@@ -368,7 +390,6 @@ class TestItCreatesItsOwnTables:
     """
 
     def test_serving_creates_the_schema(self, tmp_path):
-        import sqlite3
         mod = _load()
         mod.TOKEN = "x"
         db = tmp_path / "fresh.db"

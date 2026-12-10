@@ -37,11 +37,13 @@ class TestRegistry(unittest.TestCase):
         rows = devices.list_devices()
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["label"], "phone")
+        self.assertEqual(rows[0]["kind"], "pwa")
         self.assertGreaterEqual(rows[0]["last_seen"], first_seen)
 
     def test_online_flag(self):
         from agent import devices
         devices.touch("dev-1", label="laptop")
+        self.assertEqual(devices.list_devices()[0]["kind"], "web")
         self.assertTrue(devices.list_devices(fresh_seconds=300)[0]["online"])
         self.assertFalse(devices.list_devices(fresh_seconds=0)[0]["online"])
 

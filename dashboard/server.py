@@ -78,30 +78,31 @@ class WSManager:
 
     async def connect(self, ws: WebSocket):
         await ws.accept()
+        self.loop = asyncio.get_running_loop()
         self.active.append(ws)
 
     def disconnect(self, ws: WebSocket):
         if ws in self.active:
             self.active.remove(ws)
+        if not self.active:
+            self.loop = None
 
     def broadcast_threadsafe(self, payload: dict) -> None:
         """Called from any thread — schedules a broadcast on the dashboard's loop."""
-        if not self.loop or not self.active:
+        loop = self.loop
+        if loop is None:
             return
         try:
-            asyncio.run_coroutine_threadsafe(self._broadcast(payload), self.loop)
-        except Exception:
-            pass
+            loop.call_soon_threadsafe(lambda: loop.create_task(self._broadcast(payload)))
+        except RuntimeError:
+            pass  # The dashboard loop closed while the sender was scheduling.
 
     async def _broadcast(self, payload: dict):
-        dead = []
-        for ws in self.active:
+        for ws in self.active.copy():
             try:
                 await ws.send_json(payload)
             except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self.disconnect(ws)
+                self.disconnect(ws)
 
 
 ws_manager = WSManager()
@@ -2653,26 +2654,19 @@ async def ws_live(ws: WebSocket):
             await ws.close(code=1008)  # 1008 = policy violation
             return
     await ws_manager.connect(ws)
-    if ws_manager.loop is None:
-        ws_manager.loop = asyncio.get_event_loop()
-    # Register the connecting device so the hub can route + the dashboard can list it.
-    # Bookkeeping must never cost us the socket: this used to run unguarded, so a
-    # single DB error here closed the connection before the first frame — killing
-    # the live feed, research streaming and council streaming for that client,
-    # with nothing on screen to say why.
-    try:
-        from agent import devices as _devices
-        device_id = ws.query_params.get("device", "")
+    device_id = ws.query_params.get("device", "")
+
+    def touch_device(**details):
         if device_id:
-            _devices.touch(
-                device_id,
-                label=ws.query_params.get("label", ""),
-                kind=ws.query_params.get("kind", "web"),
-                user_agent=ws.headers.get("user-agent", ""),
-            )
-    except Exception as e:
-        print(f"[Dashboard] device registration failed (continuing): {e}")
+            try:
+                devices_mod.touch(device_id, **details)
+            except Exception:
+                logging.getLogger(__name__).warning("Device heartbeat failed", exc_info=True)
+
     try:
+        touch_device(label=ws.query_params.get("label", ""),
+                     kind=ws.query_params.get("kind", "web"),
+                     user_agent=ws.headers.get("user-agent", ""))
         # Send initial snapshot
         await ws.send_json({"type": "snapshot", "ts": time.time(), "data": {
             "subagents": orchestrator.list_all(),
@@ -2681,9 +2675,10 @@ async def ws_live(ws: WebSocket):
         }})
         while True:
             await ws.receive_text()  # keep alive — also a heartbeat
-            if device_id:
-                _devices.touch(device_id)
+            touch_device()
     except WebSocketDisconnect:
+        pass
+    finally:
         ws_manager.disconnect(ws)
 
 

@@ -598,6 +598,7 @@ SKIP_ROUTES = {
     "/api/events": "server-sent events — would hang a plain GET",
     "/api/camera/frame": "binary JPEG, and there is no camera here",
     "/api/pair/qr": "binary PNG",
+    "/board/prop/{rel:path}": "binary prop supplied by the user, absent from the fresh profile",
 }
 
 # Path parameters that make a route callable. A value that is *expected* to be
@@ -644,6 +645,13 @@ ROUTE_PARAMS = {
     "session_id": "1", "uid": "1", "token_id": "1",
 }
 
+ROUTE_QUERIES = {
+    "/api/knowledge/search": "?q=Alex",
+    "/api/entities/query": "?name=Alex",
+    "/api/turns/search": "?q=Alex",
+    "/api/feedback/turn": "?session_id=1&turn_index=0",
+}
+
 
 def dashboard_get_routes() -> tuple[list[str], list[str]]:
     """(callable routes, skipped routes) parsed from the server source."""
@@ -655,12 +663,15 @@ def dashboard_get_routes() -> tuple[list[str], list[str]]:
             skipped.append(route)
             continue
         filled, ok = route, True
-        for name in re.findall(r"\{(\w+)\}", route):
+        for name in re.findall(r"\{([^}]+)\}", route):
             if name in ROUTE_PARAMS:
                 filled = filled.replace("{" + name + "}", ROUTE_PARAMS[name])
             else:
                 ok = False
-        (callable_routes if ok else skipped).append(filled if ok else route)
+        if ok:
+            callable_routes.append(filled + ROUTE_QUERIES.get(route, ""))
+        else:
+            skipped.append(route)
     return callable_routes, skipped
 
 
@@ -713,10 +724,8 @@ def every_dashboard_tab_answers(r: BootResult) -> Finding:
             continue                      # a made-up id is legitimately absent
         elif status == 503 and any(w in body.lower() for w in SERVICE_ABSENT):
             unconfigured.append(f"{e['route']} -> 503 {body[:60]}")
-        elif status >= 500:
+        elif status >= 400:
             broken.append(f"{e['route']} -> HTTP {status}")
-        elif status == 401:
-            broken.append(f"{e['route']} -> 401 (token rejected)")
         else:
             # 200 with an error payload is the fail-open shape: the tab renders,
             # the panel is empty, and the reason is buried in the JSON.
@@ -724,6 +733,10 @@ def every_dashboard_tab_answers(r: BootResult) -> Finding:
                 data = json.loads(body)
             except Exception:
                 continue
+            if e["route"] == "/api/entities/query?name=Alex" and data == {"error": "no entity matching 'Alex'"}:
+                continue  # A fresh profile has no entity graph yet.
+            if e["route"].startswith("/api/knowledge/search?") and isinstance(data, list) and len(data) == 1:
+                data = data[0]  # Search can return a single error row when embeddings are offline.
             if isinstance(data, dict) and data.get("error"):
                 msg = str(data["error"])
                 if any(m in msg.lower() for m in NOT_CONFIGURED):

@@ -1,10 +1,45 @@
-"""Standalone dashboard startup provisions the Command view's storage."""
+"""Standalone dashboard startup, restarts and live clients."""
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 
 from agent import goals, longterm
-from dashboard.server import app
+from dashboard.server import WSManager, app, ws_manager
+
+
+def test_broadcast_keeps_other_clients_when_one_disconnects():
+    manager = WSManager()
+    leaving, staying = AsyncMock(), AsyncMock()
+    leaving.send_json.side_effect = lambda payload: manager.disconnect(leaving)
+
+    async def broadcast():
+        await manager.connect(leaving)
+        await manager.connect(staying)
+        await manager._broadcast({"type": "update"})
+
+    asyncio.run(broadcast())
+    staying.send_json.assert_awaited_once_with({"type": "update"})
+
+
+def test_live_updates_survive_restart_and_heartbeat_error(tmp_path, monkeypatch):
+    from agent import devices
+    monkeypatch.setattr(longterm, "DB_PATH", str(tmp_path / "heartbeats.db"))
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("Device registry unavailable")
+
+    monkeypatch.setattr(devices, "touch", unavailable)
+    for _ in range(2):
+        with TestClient(app) as client:
+            with client.websocket_connect("/ws/live?device=phone") as ws:
+                assert ws.receive_json()["type"] == "snapshot"
+                ws.send_text("ping")
+                assert ws_manager.loop is client.portal.call(asyncio.get_running_loop)
+                ws_manager.broadcast_threadsafe({"type": "update"})
+                assert ws.receive_json() == {"type": "update"}
+        assert ws_manager.active == []
 
 
 def test_command_storage_survives_dashboard_restart(tmp_path, monkeypatch):

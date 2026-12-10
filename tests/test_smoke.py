@@ -152,6 +152,28 @@ class TestTheDashboardSweepClassifier:
         assert not self._verdict(
             [{"route": "/api/x", "status": 401, "body": "Unauthorized"}]).ok
 
+    def test_a_rejected_query_is_broken(self):
+        finding = self._verdict([{"route": "/api/turns/search", "status": 422,
+                                  "body": '{"detail":"missing required query"}'}])
+        assert not finding.ok and "422" in finding.detail
+
+    def test_empty_entity_graph_and_offline_embeddings(self):
+        finding = self._verdict([
+            {"route": "/api/entities/query?name=Alex", "status": 200,
+             "body": """{"error":"no entity matching 'Alex'"}"""},
+            {"route": "/api/knowledge/search?q=Alex", "status": 200,
+             "body": '[{"error":"Embedding model unavailable."}]'},
+        ])
+        assert finding.ok and "1 ok, 1 unconfigured" in finding.detail
+
+
+def test_dashboard_sweep_supplies_required_queries_and_skips_user_assets():
+    routes, skipped = smoke.dashboard_get_routes()
+    assert "/board/prop/{rel:path}" in skipped
+    assert all("{" not in route for route in routes)
+    assert {"/api/turns/search?q=Alex", "/api/knowledge/search?q=Alex",
+            "/api/entities/query?name=Alex", "/api/feedback/turn?session_id=1&turn_index=0"} <= set(routes)
+
 
 def test_the_redirected_home_keeps_the_real_model_cache(tmp_path):
     """On a slow line the boot re-downloaded the embedding model into the temp
