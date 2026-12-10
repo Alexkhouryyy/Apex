@@ -138,36 +138,83 @@ def test_real_windows_dictation_writes_unicode_into_selected_field(tmp_path):
     """Owned Tk app, actual foreground HWND, actual SendInput; no provider."""
     pytest.importorskip('clr',reason='Desktop Companion optional Windows dependency')
     import json, subprocess, sys, time
-    script=tmp_path/'field.py'; result=tmp_path/'text.json'
-    script.write_text('''import tkinter as tk,json,sys,ctypes
+    script = tmp_path / 'field.py'
+    result = tmp_path / 'field.json'
+    script.write_text('''import ctypes, json, sys, tkinter as tk
 from ctypes import wintypes
-r=tk.Tk();r.title("Apex dictation acceptance field");r.attributes("-topmost",True)
-e=tk.Entry(r);e.pack();r.update();r.deiconify();r.lift();e.focus_force();r.update()
-u=ctypes.WinDLL("user32");u.GetParent.argtypes=[wintypes.HWND];u.GetParent.restype=wintypes.HWND
-h=u.GetParent(r.winfo_id()) or r.winfo_id();u.SetForegroundWindow.argtypes=[wintypes.HWND];u.SetForegroundWindow(h)
-print("ready",flush=True)
-def save():
- open(sys.argv[1],"w",encoding="utf-8").write(json.dumps(e.get()));r.after(100,save)
-r.after(100,save);r.mainloop()
-''',encoding='utf-8')
-    child=subprocess.Popen([sys.executable,'-u',str(script),str(result)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+from pathlib import Path
+
+root = tk.Tk()
+root.title("Apex dictation acceptance field")
+root.attributes("-topmost", True)
+entry = tk.Entry(root)
+entry.pack()
+user = ctypes.WinDLL("user32")
+user.GetParent.argtypes = [wintypes.HWND]
+user.GetParent.restype = wintypes.HWND
+user.SetForegroundWindow.argtypes = [wintypes.HWND]
+
+def activate():
+    if not entry.winfo_viewable():
+        root.after(50, activate)
+        return
+    root.deiconify()
+    root.lift()
+    hwnd = user.GetParent(root.winfo_id()) or root.winfo_id()
+    user.SetForegroundWindow(hwnd)
+    entry.focus_force()
+
+def report(previous=None):
+    state = (root.focus_get() is entry, entry.get())
+    if state != previous:
+        Path(sys.argv[1]).write_text(json.dumps(state), encoding="utf-8")
+    root.after(50, report, state)
+
+root.after_idle(activate)
+root.after(50, report)
+root.mainloop()
+''', encoding='utf-8')
+    child = subprocess.Popen([sys.executable, str(script), str(result)])
+    focused, value = False, ''
+
+    def read_field():
+        nonlocal focused, value
+        assert child.poll() is None, f'The owned Tk field exited with code {child.returncode}'
+        try:
+            focused, value = json.loads(result.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            pass  # The child can be writing its latest observation.
+
     try:
-        assert child.stdout.readline().strip()=='ready'
-        deadline=time.monotonic()+5
-        while time.monotonic()<deadline:
-            target=dictation.current_target()
-            if target['pid']==child.pid:break
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            read_field()
+            if focused:
+                try:
+                    target = dictation.current_target()
+                except RuntimeError:
+                    target = None  # Windows may still be activating the field.
+                if target and target['pid'] == child.pid:
+                    break
             time.sleep(.05)
-        assert target['pid']==child.pid,'Windows did not focus the acceptance field'
-        dictation.Session(target,1).insert('Hello café 😀',1)
-        while time.monotonic()<deadline:
-            try:
-                if json.loads(result.read_text())=='Hello café 😀':break
-            except (OSError,ValueError):pass
+        else:
+            pytest.fail(f'Windows did not activate the owned field (Tk Entry focused={focused})')
+
+        expected = 'Hello café 😀'
+        dictation.Session(target, 1).insert(expected, 1)
+        # UI Automation initialization and input delivery have independent clocks.
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            read_field()
+            if value == expected:
+                break
             time.sleep(.05)
-        assert json.loads(result.read_text())=='Hello café 😀'
+        else:
+            pytest.fail(f'The owned field did not receive the expected Unicode text '
+                        f'(length={len(value)}, Tk Entry focused={focused})')
     finally:
-        child.terminate();child.wait(timeout=5)
+        child.terminate()
+        child.wait(timeout=5)
 
 
 @pytest.mark.skipif(os.name!='nt',reason='Real transparent Windows canvas')
