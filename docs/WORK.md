@@ -46,6 +46,32 @@ owner's master token can hand work to Apex, because it lets Apex write files.
 If Apex is stopped or blocked, the task comes back to **To do** with what it
 got to.
 
+### Review completion checks and retries
+
+For a task you hand to **API credits**, select a goal under **Goal checks**.
+Work shows the criteria before you start. If you have no goals with checks
+yet, ask Apex in chat to create one. For example, “Create a release-notes goal
+with two completion checks. The file `release-notes.md` must exist and it
+must contain the heading `## Known issues`.”
+
+Open the task when it returns to **Review**. Each API attempt shows its worker
+status, the checks that ran, and their recorded evidence. A file-exists check
+looks for a nonempty file in that attempt’s output folder. A contains check
+looks for the specified text. Human and model judgments stay pending, as do
+command checks that cannot run against the task files. An interrupted run can
+retain individual observations while its overall verdict is unknown.
+
+Choose **Ask Apex again** to retry. The next API attempt remembers the selected
+goal and gets its own output folder. Expand an earlier attempt to inspect its
+evidence. The comparison shows results that changed and criteria that were
+added or removed. Passing checks leave the task in **Review**. Read the
+deliverable, then mark it **Done** when you accept it. The owner can also accept
+a draft with an outstanding check. If another tab starts a newer attempt,
+reopen the task and review that attempt before retrying or accepting.
+
+Claude and ChatGPT plan runs keep their usual output and review process. Their
+files do not receive an API attempt’s verdict.
+
 ## Always on, on your plans
 
 The **Always on** tab turns Apex into an agent that keeps working while you

@@ -59,6 +59,8 @@ def test_retries_keep_the_original_evidence_and_only_compare_changed_checks(runn
     tid = work.add_task(title="Draft the report")["id"]
     goal = goal_with(("contains", "report.md", "Approved"), ("file_exists", "table.csv", ""))
     first = work.give_to_apex(tid, runner.agent, goal_id=goal)
+    with pytest.raises(work.ReviewConflict, match="finish or stop"):
+        work.update_task(tid, status="done", expected_run_id=first["apex_run"])
     folder = Path(first["apex_folder"])
     (folder / "report.md").write_text("Draft", encoding="utf-8")
     (folder / "table.csv").write_text("id,total\n1,80\n", encoding="utf-8")

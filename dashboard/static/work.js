@@ -14,7 +14,12 @@
     const r = await fetch(path, {...options, headers: {'Content-Type': 'application/json', ...(token() ? {Authorization: 'Bearer ' + token()} : {})}});
     if (r.status === 401) { $('login').showModal(); throw new Error('Enter your Apex token.'); }
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.detail || `Request failed (${r.status})`);
+    if (!r.ok) {
+      const message = body.detail || 'Request failed (' + r.status + ')';
+      const error = new Error(r.status === 409 ? message + ' Reopen the task and review the latest attempt before trying again.' : message);
+      error.status = r.status;
+      throw error;
+    }
     return body;
   }
   const say = (text, kind = '') => { $('message').textContent = text; $('message').className = 'message ' + kind; };
@@ -25,7 +30,7 @@
   const projectOf = t => data.projects.find(p => p.id === t.project_id);
   const visible = list => (list || []).filter(t => !area || t.area === area);
   const COLUMNS = [['todo', 'To do'], ['doing', 'Doing'], ['waiting', 'Waiting'], ['review', 'Review'], ['done', 'Done']];
-  const APEX_ACTIVE = ['queued', 'running', 'verifying'];
+  const APEX_ACTIVE = ['queued', 'running', 'verifying', 'stopping'];
 
   function todayISO() { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
   function dueLabel(due) {
@@ -46,13 +51,13 @@
     const done = el('button', 'done'); done.title = t.status === 'done' ? 'Mark not done' : 'Mark done';
     done.setAttribute('aria-label', done.title);
     done.onclick = () => setStatus(t, t.status === 'done' ? 'todo' : 'done');
-    const main = el('div', 't-main'); main.onclick = () => openDetail(t);
+    const main = el('button', 't-main'); main.type = 'button'; main.onclick = () => openDetail(t);
     main.append(el('span', 't-title', t.title));
-    const meta = el('div', 't-meta');
+    const meta = el('span', 't-meta');
     const due = dueLabel(t.due); if (due && t.status !== 'done') meta.append(el('span', due.cls, due.text));
     const p = projectOf(t); if (p) meta.append(el('span', '', p.name));
     if (APEX_ACTIVE.includes(t.apex_state)) meta.append(el('span', 'apex', 'Apex is working…'));
-    if (t.status === 'review') meta.append(el('span', 'rev', 'Apex finished · review'));
+    if (t.status === 'review') meta.append(el('span', 'rev', 'Ready for review'));
     if (t.status === 'waiting' && t.waiting_on) meta.append(el('span', '', 'waiting on ' + t.waiting_on));
     if (t.apex_ok && !t.apex_state && t.status !== 'done' && t.status !== 'review') meta.append(el('span', 'apex', '+apex'));
     main.append(meta);
@@ -78,7 +83,7 @@
     const parts = [
       section('Overdue', visible(v.overdue), 'overdue'),
       section('Today', visible(v.today), '', 'Nothing due today.'),
-      section('Apex finished · your review', visible(v.review), 'review'),
+      section('Your review', visible(v.review), 'review'),
       section('Apex is working', visible(v.apex_working), 'apex'),
       section('In progress', visible(v.doing)),
       section('Next 7 days', visible(v.week)),
@@ -168,7 +173,7 @@
     $('date-line').textContent = new Date().toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'long'}).toUpperCase();
     const late = visible(v.overdue).length, due = visible(v.today).length, review = visible(v.review).length;
     $('headline').textContent = late ? `${late} overdue, ${due} due today.` : due ? `${due} due today.` : 'Clear for today.';
-    $('subline').textContent = review ? `Apex finished ${review} task${review > 1 ? 's' : ''} for you to review.` : 'Add tasks in one line. Hand the ones Apex can do to Apex.';
+    $('subline').textContent = review ? `${review} task${review > 1 ? 's' : ''} ready for your review.` : 'Add tasks in one line. Hand the ones Apex can do to Apex.';
     const stats = $('stats'); stats.replaceChildren();
     for (const [n, label, cls] of [[late, 'overdue', late ? 'bad' : ''], [due, 'due today', due ? 'warn' : ''],
       [visible(v.week).length, 'this week', ''], [visible(v.apex_working).length, 'Apex working', ''], [review, 'to review', review ? 'good' : '']]) {
@@ -194,8 +199,10 @@
     catch (e) { say(e.message, 'error'); }
   }
   async function setStatus(t, status) {
-    try { await api(`/api/work/tasks/${t.id}`, {method: 'PATCH', body: JSON.stringify({status})}); await load(); }
-    catch (e) { say(e.message, 'error'); }
+    const change = {status};
+    if (status === 'done') change.expected_run_id = t.apex_run ?? null;
+    try { await api(`/api/work/tasks/${t.id}`, {method: 'PATCH', body: JSON.stringify(change)}); await load(); }
+    catch (e) { say(e.message, 'error'); if (e.status === 409) await load(); }
   }
 
   $('quick').onsubmit = async e => {
@@ -214,46 +221,249 @@
     select.replaceChildren(...options.map(([v, t]) => { const o = el('option', '', t); o.value = v; return o; }));
     select.value = value == null ? '' : String(value);
   }
+  const CHECK_STATES = {passed: 'Passed', failed: 'Failed', pending: 'Pending', unknown: 'Unknown'};
+  const VERIFICATION = {verified: 'Checks passed', failed: 'Checks failed', pending: 'Checks pending',
+    unknown: 'Check results unknown', unverified: 'Unverified'};
+  const WORKER = {done: 'Worker finished', queued: 'Worker queued', running: 'Worker running',
+    verifying: 'Worker verifying', stopped: 'Worker stopped', failed: 'Worker failed', error: 'Worker error'};
+
+  function verdictClass(status) {
+    const tones = {passed: 'good', verified: 'good', failed: 'bad', pending: 'warn', unknown: 'warn'};
+    return 'verdict-' + (tones[status] || 'muted');
+  }
+
+  function criterion(check) {
+    const labels = {file_exists: 'File exists', command: 'Run command', manual: 'Manual confirmation', llm: 'Model judgment'};
+    if (check.kind === 'contains') return check.spec + ' contains “' + check.detail + '”';
+    return (labels[check.kind] || 'Check') + ' · ' + check.spec + (check.detail ? ' · ' + check.detail : '');
+  }
+
+  function renderAttempts(attempts) {
+    const container = $('d-attempts');
+    const expanded = new Map([...container.children].map(card => [card.dataset.run, card.open]));
+    container.replaceChildren();
+    $('d-history').hidden = !attempts.length;
+    attempts.forEach((attempt, i) => {
+      const card = el('details', 'attempt');
+      card.dataset.run = String(attempt.run_id);
+      card.open = expanded.get(card.dataset.run) ?? (i === 0);
+      const worker = WORKER[attempt.status] || 'Worker ' + (attempt.status || 'status unknown');
+      const summary = el('summary', '', 'Attempt ' + (attempts.length - i) + ' · ' + worker + ' · ');
+      summary.append(el('span', verdictClass(attempt.verification_status), VERIFICATION[attempt.verification_status] || VERIFICATION.unknown));
+      card.append(summary);
+      const when = attempt.started ? new Date(attempt.started * 1000) : null;
+      const context = [attempt.goal_title, 'Run ' + attempt.run_id];
+      if (when && Number.isFinite(when.getTime())) context.push(when.toLocaleString());
+      card.append(el('p', 'muted', context.filter(Boolean).join(' · ')));
+      const explanation = attempt.reason || (attempt.verification_status === 'unverified' ? 'No goal checks were recorded for this attempt.'
+        : attempt.verification_status === 'unknown' ? 'This attempt has no conclusive check result.' : '');
+      if (explanation) card.append(el('p', '', explanation));
+      const changes = attempt.changes || [];
+      if (attempt.previous_run_id != null) {
+        card.append(el('h5', '', 'Changes since the previous API attempt'));
+        if (!changes.length) card.append(el('p', 'muted', 'No changes to checks or evidence.'));
+        else {
+          const list = el('ul');
+          for (const c of changes) {
+            const before = CHECK_STATES[c.before] || 'Unknown', after = CHECK_STATES[c.after] || 'Unknown';
+            const change = c.before == null ? 'Added · ' + after : c.after == null ? 'Removed · was ' + before : before + ' → ' + after;
+            const item = el('li', '', criterion(c) + ' · ');
+            item.append(el('strong', verdictClass(c.after),
+              c.before === c.after && c.evidence_changed ? before + ' · Evidence changed' : change));
+            if (c.evidence_changed) {
+              item.append(el('p', 'evidence', 'Previous evidence · ' + (c.before_evidence || 'None recorded')),
+                el('p', 'evidence', 'Current evidence · ' + (c.after_evidence || 'None recorded')));
+            }
+            list.append(item);
+          }
+          card.append(list);
+        }
+      }
+      const checks = attempt.checks || [];
+      if (checks.length) {
+        card.append(el('h5', '', 'Check evidence'));
+        const list = el('ul');
+        for (const c of checks) {
+          const item = el('li');
+          item.append(el('strong', verdictClass(c.status), CHECK_STATES[c.status] || 'Unknown'), ' · ' + criterion(c));
+          if (c.evidence) item.append(el('p', 'evidence', c.evidence));
+          list.append(item);
+        }
+        card.append(list);
+      }
+      container.append(card);
+    });
+  }
+
+  const currentPanel = task => open === task && $('detail').open;
+
+  function handoffOptions() {
+    const useAPI = $('d-engine').value === 'api';
+    const goals = open.goals;
+    const selected = goals && goals.find(g => String(g.id) === $('d-goal').value);
+    const unavailable = !!goals && !!$('d-goal').value && !selected;
+    $('d-goal-field').hidden = !useAPI;
+    $('d-budget-label').hidden = !useAPI;
+    $('d-plan-note').hidden = useAPI || (open.goal_id == null && !selected);
+    $('d-plan-note').textContent = open.goal_id == null ? 'Choose API credits to run the selected checks on this task.'
+      : 'Running on a plan skips the linked goal checks. They stay selected for the next API attempt.';
+    $('d-goal').disabled = !goals;
+    $('d-reload-goals').hidden = !open.goalError;
+    $('d-criteria').replaceChildren(...(selected?.checks || []).map(c => el('li', '', criterion(c))));
+    $('d-goal-note').textContent = open.goalError || (!goals ? 'Loading goal checks…'
+      : unavailable ? 'The saved goal is unavailable. Choose another goal or select No goal checks.'
+      : !goals.length ? 'To add checks, ask Apex in chat to create a goal that checks release-notes.md exists and contains “Known issues”.'
+      : selected && !selected.checks.length ? 'This goal has no checks.' : '');
+    $('d-give').disabled = !open.can_review_checks || open.sending || APEX_ACTIVE.includes(open.apex_state) ||
+      (useAPI && (!goals || unavailable));
+  }
+
+  async function loadGoals(task) {
+    task.loadingGoals = true; task.goalError = '';
+    handoffOptions();
+    try {
+      const {goals} = await api('/api/work/review-goals', {signal: task.requests.signal});
+      if (!currentPanel(task)) return;
+      task.goals = goals;
+      const options = [['', 'No goal checks'], ...goals.map(g => [g.id, g.title])];
+      if (task.goal_id != null && !goals.some(g => g.id === task.goal_id)) options.push([task.goal_id, 'Saved goal (unavailable)']);
+      fillSelect($('d-goal'), options, task.goal_id);
+    } catch (e) {
+      if (!currentPanel(task)) return;
+      task.goalError = 'Could not load goal checks. ' + e.message;
+    }
+    task.loadingGoals = false; handoffOptions();
+  }
+
+  function updateEngine() {
+    handoffOptions();
+    if ($('d-engine').value === 'api' && !open.goals && !open.loadingGoals && !open.goalError) loadGoals(open);
+  }
+
+  function renderWorker(task) {
+    const working = APEX_ACTIVE.includes(task.apex_state);
+    $('d-apex-state').textContent = working ? 'Apex is working. You can close this while it runs.'
+      : task.apex_state === 'done' ? 'Apex finished' + (task.apex_cost ? ' · $' + Number(task.apex_cost).toFixed(2) : '') +
+        (task.status === 'done' ? '. This task is marked Done.' : '. Review the deliverable, then set the task status to Done when you accept it.')
+      : task.apex_state ? 'Apex stopped (' + task.apex_state + '). Review the result or try again.'
+      : task.apex_summary ? 'That plan could not take the task. Try another plan or use Always on.'
+      : 'Apex can research this and draft the deliverable for you.';
+    $('d-apex-summary').hidden = !task.apex_summary;
+    $('d-apex-summary').textContent = task.apex_summary || '';
+    $('d-apex-files').replaceChildren();
+    const code = /^code-(\d+)$/.exec(task.apex_run || '');
+    if (code) {
+      const li = el('li'), a = el('a', '', 'Open the session in Apex Code');
+      a.href = '/code#s=' + code[1]; li.append(a); $('d-apex-files').append(li);
+    } else if (task.apex_folder) {
+      const folder = task.apex_folder;
+      const slash = folder.startsWith('/') || !folder.includes('\\') ? '/' : '\\';
+      const prefix = /[\\/]$/.test(folder) ? folder : folder + slash;
+      for (const f of task.files || []) $('d-apex-files').append(el('li', '', prefix + f));
+    }
+    const latest = task.review_attempts?.[0];
+    $('d-accept').hidden = !(task.can_review_checks && task.status === 'review' && task.apex_state === 'done' &&
+      latest?.checks?.length && latest.run_id === task.apex_run);
+    $('d-stop').hidden = !working;
+    $('d-give').textContent = task.apex_state && !working ? 'Ask Apex again' : 'Give to Apex';
+  }
+
   async function openDetail(t, focusApex = false) {
-    open = t;
+    open?.requests.abort();
+    const task = open = {...t, goals: null, can_review_checks: false, sending: false, requests: new AbortController()};
     $('d-title').value = t.title; $('d-due').value = t.due || ''; $('d-priority').value = String(t.priority);
     $('d-status').value = t.status; $('d-notes').value = t.notes || ''; $('d-waiting').value = t.waiting_on || '';
     fillSelect($('d-area'), data.areas.map(a => [a.id, a.name]), t.area);
     fillSelect($('d-project'), [['', 'No project'], ...data.projects.map(p => [p.id, p.name])], t.project_id);
-    const working = APEX_ACTIVE.includes(t.apex_state);
-    $('d-apex-state').textContent = working ? 'Apex is working on this now. You can close this; it keeps going.'
-      : t.apex_state === 'done' ? `Apex finished${t.apex_cost ? ` · $${Number(t.apex_cost).toFixed(2)}` : ''}. Check the result, then mark it done.`
-      : t.apex_state ? `Apex stopped (${t.apex_state}). See what it got to below, then try again or finish it yourself.`
-      : t.apex_summary ? 'That plan could not take it (see below). Try the other plan, or Always on will.'
-      : 'Apex can research this and draft the deliverable for you.';
     $('d-apex-ok').checked = !!t.apex_ok;
-    $('d-engine').value = (agent && agent.engines && agent.engines[0]) || 'claude'; budgetShown();
-    $('d-apex-summary').hidden = !t.apex_summary; $('d-apex-summary').textContent = t.apex_summary || '';
-    $('d-apex-files').replaceChildren();
-    $('d-stop').hidden = !working;
-    $('d-give').disabled = working; $('d-give').textContent = t.apex_state && !working ? 'Ask Apex again' : 'Give to Apex';
+    $('d-handoff').hidden = true;
+    $('d-save').disabled = false; $('d-accept').disabled = false;
+    $('d-error').hidden = true;
+    $('d-goal').replaceChildren(); $('d-criteria').replaceChildren(); $('d-goal-note').textContent = '';
+    renderAttempts([]); renderWorker(task);
     $('detail').showModal();
-    if (focusApex) $('d-give').focus();
-    const code = /^code-(\d+)$/.exec(t.apex_run || '');
-    if (code) {                                              // coded in Apex Code: its session, not a folder
-      const li = el('li'), a = el('a', '', 'Open the session in Apex Code');
-      a.href = `/code#s=${code[1]}`; li.append(a); $('d-apex-files').append(li);
-    } else if (t.apex_folder) {
-      try {
-        const full = await api(`/api/work/tasks/${t.id}`);
-        for (const f of full.files) $('d-apex-files').append(el('li', '', `${full.apex_folder}\\${f}`));
-      } catch (_) {}
+    try {
+      const full = await api('/api/work/tasks/' + t.id, {signal: task.requests.signal});
+      if (!currentPanel(task)) return;
+      Object.assign(task, full);
+      if ($('d-status').value === t.status) $('d-status').value = task.status;
+      renderWorker(task);
+      if (!task.can_review_checks) return;
+      renderAttempts(task.review_attempts || []);
+      $('d-engine').value = task.goal_id != null ? 'api' : (agent?.engines?.[0] || 'claude');
+      $('d-handoff').hidden = false;
+      updateEngine();
+      if (focusApex) $('d-engine').focus();
+    } catch (e) {
+      if (!currentPanel(task)) return;
+      $('d-error').textContent = 'Could not load task details. ' + e.message;
+      $('d-error').hidden = false;
     }
   }
-  $('d-save').onclick = async () => {
-    if (!open) return;
+  $('detail').addEventListener('close', () => {
+    if (!$('detail').open) open?.requests.abort();
+  });
+
+  async function refreshDetail(task) {
+    if (task.refreshing || !task.can_review_checks || !APEX_ACTIVE.includes(task.apex_state)) return;
+    task.refreshing = true;
     try {
-      await api(`/api/work/tasks/${open.id}`, {method: 'PATCH', body: JSON.stringify({
-        title: $('d-title').value, due: $('d-due').value || null, priority: Number($('d-priority').value), status: $('d-status').value,
-        area: $('d-area').value, project_id: $('d-project').value ? Number($('d-project').value) : null,
-        notes: $('d-notes').value, waiting_on: $('d-waiting').value, apex_ok: $('d-apex-ok').checked})});
-      $('detail').close(); say('Saved.', 'good'); await load();
-    } catch (e) { say(e.message, 'error'); }
+      const full = await api('/api/work/tasks/' + task.id, {signal: task.requests.signal});
+      if (!currentPanel(task)) return;
+      const attempts = full.can_review_checks ? full.review_attempts || [] : [];
+      const historyChanged = JSON.stringify(task.review_attempts) !== JSON.stringify(attempts);
+      const workerChanged = ['apex_run', 'apex_folder', 'apex_summary', 'apex_cost', 'apex_state', 'status', 'can_review_checks']
+        .some(key => task[key] !== full[key]) || JSON.stringify(task.files) !== JSON.stringify(full.files);
+      if (historyChanged) renderAttempts(attempts);
+      if ($('d-status').value === task.status) $('d-status').value = full.status;
+      Object.assign(task, full, {review_attempts: attempts});
+      if (workerChanged || historyChanged) { renderWorker(task); handoffOptions(); }
+      $('d-handoff').hidden = !full.can_review_checks;
+      if (!full.can_review_checks) {
+        task.goals = null; $('d-goal').replaceChildren(); $('d-criteria').replaceChildren(); $('d-goal-note').textContent = '';
+      }
+      if (task.refreshError) { $('d-error').hidden = true; task.refreshError = false; }
+    } catch (e) {
+      if (!currentPanel(task)) return;
+      task.refreshError = true;
+      $('d-error').textContent = 'Could not refresh task details. ' + e.message;
+      $('d-error').hidden = false;
+    } finally {
+      task.refreshing = false;
+    }
+  }
+  $('d-reload-goals').onclick = () => loadGoals(open);
+  $('d-engine').onchange = updateEngine;
+  $('d-goal').onchange = handoffOptions;
+  $('d-status').onchange = () => {
+    open.acceptRun = $('d-status').value === 'done' ? (open.apex_run ?? null) : undefined;
+  };
+  async function saveDetail() {
+    const task = open;
+    if (!task || $('d-save').disabled) return;
+    $('d-save').disabled = true; $('d-accept').disabled = true;
+    const changes = {title: $('d-title').value, due: $('d-due').value || null, priority: Number($('d-priority').value),
+      area: $('d-area').value, project_id: $('d-project').value ? Number($('d-project').value) : null,
+      notes: $('d-notes').value, waiting_on: $('d-waiting').value, apex_ok: $('d-apex-ok').checked};
+    if ($('d-status').value !== task.status) {
+      changes.status = $('d-status').value;
+      if (changes.status === 'done') changes.expected_run_id = task.acceptRun === undefined ? (task.apex_run ?? null) : task.acceptRun;
+    }
+    try {
+      await api('/api/work/tasks/' + task.id, {method: 'PATCH', body: JSON.stringify(changes)});
+      if (currentPanel(task)) $('detail').close();
+      say('Saved.', 'good'); await load();
+    } catch (e) {
+      if (currentPanel(task)) {
+        $('d-save').disabled = false; $('d-accept').disabled = false;
+        $('d-error').textContent = e.message; $('d-error').hidden = false;
+      }
+    }
+  }
+  $('d-save').onclick = saveDetail;
+  $('d-accept').onclick = () => {
+    $('d-status').value = 'done'; open.acceptRun = open.apex_run;
+    saveDetail();
   };
   $('d-delete').onclick = async () => {
     if (!open || !confirm(`Delete "${open.title}"?`)) return;
@@ -261,13 +471,21 @@
     catch (e) { say(e.message, 'error'); }
   };
   $('d-give').onclick = async () => {
-    if (!open) return;
-    $('d-give').disabled = true;
+    const task = open;
+    if (!task || $('d-give').disabled) return;
+    task.sending = true;
+    handoffOptions(); $('d-error').hidden = true;
     try {
-      const engine = $('d-engine').value;
-      await api(`/api/work/tasks/${open.id}/apex`, {method: 'POST', body: JSON.stringify({budget_usd: Number($('d-budget').value), engine})});
-      $('detail').close(); say(`Apex is on it, on your ${$('d-engine').selectedOptions[0].textContent}. The task comes back to you for review when it is done.`, 'good'); await load();
-    } catch (e) { say(e.message, 'error'); $('d-give').disabled = false; }
+      const engine = $('d-engine').value, name = $('d-engine').selectedOptions[0].textContent;
+      const body = {budget_usd: Number($('d-budget').value), engine, expected_run_id: task.apex_run ?? null};
+      if (engine === 'api') body.goal_id = $('d-goal').value ? Number($('d-goal').value) : null;
+      await api('/api/work/tasks/' + task.id + '/apex', {method: 'POST', body: JSON.stringify(body)});
+      if (currentPanel(task)) $('detail').close();
+      say('Apex is on it, on your ' + name + '. The task comes back to you for review.', 'good'); await load();
+    } catch (e) {
+      if (!currentPanel(task)) return;
+      task.sending = false; handoffOptions(); $('d-error').textContent = e.message; $('d-error').hidden = false;
+    }
   };
 
   $('d-stop').onclick = async () => {
@@ -277,9 +495,6 @@
     catch (e) { say(e.message, 'error'); }
     $('d-stop').disabled = false;
   };
-  function budgetShown() { $('d-budget-label').hidden = $('d-engine').value !== 'api'; }
-  $('d-engine').onchange = budgetShown;
-
   // Always on -----------------------------------------------------------------
   let agent = null, order = [];
   const PLAN_NAMES = {claude: 'Claude plan', chatgpt: 'ChatGPT plan', api: 'API credits'};
@@ -365,6 +580,10 @@
     fillSelect($('project-area'), data.areas.map(a => [a.id, a.name]), area || 'job');
   })();
   // Apex's progress shows up without reloading.
-  setInterval(() => { if (!document.hidden && !$('detail').open && data.tasks.some(t => APEX_ACTIVE.includes(t.apex_state))) load(); }, 5000);
+  setInterval(() => {
+    if (document.hidden) return;
+    if ($('detail').open && open) refreshDetail(open);
+    else if (data.tasks.some(t => APEX_ACTIVE.includes(t.apex_state))) load();
+  }, 5000);
   setInterval(() => { if (!document.hidden && view === 'agent') loadAgent(); }, 30000);
 })();

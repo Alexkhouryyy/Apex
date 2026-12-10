@@ -38,7 +38,7 @@ button:hover{background:#21383f;color:#f3ffff}button:disabled{opacity:.4;cursor:
 .task .done{width:20px;height:20px;min-height:0;padding:0;border-radius:50%;border:1.5px solid var(--soft);background:none;flex:0 0 auto}
 .task .done:hover{border-color:var(--good);background:#8fe3b022}
 .task.is-done .done{background:var(--good);border-color:var(--good)}.task.is-done .t-title{text-decoration:line-through;color:var(--muted)}
-.t-main{flex:1;min-width:0;cursor:pointer}.t-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-main{flex:1;min-width:0;text-align:left;color:inherit;background:none;border:0;padding:0}.t-main:hover{background:none}.t-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t-meta{display:flex;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
 .t-meta .late{color:var(--bad)}.t-meta .soon{color:var(--warn)}.t-meta .apex{color:var(--accent)}.t-meta .rev{color:var(--good)}
 .prio{width:8px;height:8px;border-radius:50%;flex:0 0 auto}.prio.p1{background:var(--bad)}.prio.p2{background:transparent;border:1px solid var(--muted)}.prio.p3{background:#ffffff22}
@@ -61,7 +61,15 @@ dialog label{display:block;font-size:12.5px;color:var(--soft);margin:0 0 12px}di
 .apex h3{margin:0 0 4px;font-size:13px;color:var(--accent);letter-spacing:.06em}
 .apex pre{white-space:pre-wrap;font:12.5px/1.5 Inter,sans-serif;color:#cfe3e7;max-height:180px;overflow:auto;margin:6px 0}
 .apex ul{margin:4px 0;padding-left:18px;font-size:12px;color:var(--soft)}
-.apex-row{display:flex;gap:12px;align-items:flex-end}.apex-row label{margin:0;flex:0 0 160px}
+.apex-row{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin:10px 0 0}.apex-row label{margin:0;flex:1 1 160px;min-width:0}
+#d-goal-field{margin:10px 0}#d-goal-field label{margin-bottom:4px}#d-goal-field select{max-width:100%}
+#d-history{margin:14px 0}#d-history h4{margin:0 0 6px}
+.attempt{border-top:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere;font-size:13px}
+#d-accept{margin-top:8px}
+.verdict-good{color:var(--good)}.verdict-bad{color:var(--bad)}.verdict-warn{color:var(--warn)}.verdict-muted{color:var(--muted)}
+.attempt summary{cursor:pointer;font-weight:600}.attempt p{margin:4px 0}.attempt h5{font:inherit;font-weight:600;margin:10px 0 2px}
+.attempt .evidence{white-space:pre-wrap;color:var(--soft)}.attempt li{margin:4px 0}
+#d-criteria,#d-apex-files,#d-error{overflow-wrap:anywhere}
 .d-actions{display:flex;gap:8px;align-items:center}.grow{flex:1}
 @media(max-width:760px){.grid{grid-template-columns:1fr 1fr}.inline-form{grid-template-columns:1fr}.board{grid-template-columns:repeat(5,82vw)}.hero{align-items:flex-start}h1{font-size:24px}}
 @media(max-width:480px){#work{padding:0 14px 60px}.quick{flex-direction:column}.grid{grid-template-columns:1fr}.task .give{display:none}}
