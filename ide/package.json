@@ -59,8 +59,11 @@
   },
   "overrides": {
     "decompress": "file:archive-adapter",
-    "dompurify": "3.4.16",
+    "dompurify": "3.5.1",
     "uuid": "11.1.1",
-    "@tootallnate/once": "2.0.1"
+    "@tootallnate/once": "2.0.1",
+    "engine.io-client": {
+      "ws": "8.23.2"
+    }
   }
 }
