@@ -47,6 +47,8 @@ w.eval(code);
   assert.equal(button.getAttribute('aria-pressed'), 'true');
   assert.equal(frame.src, 'https://apex.example/companion?workspace=board');
   assert.equal(sent.length, 0, 'nothing may be posted before the companion says it is ready');
+  fromPartner({apex: 'reference-ready'});
+  assert.equal(sent.length, 0, 'local preview readiness must not start voice');
   fromPartner({apex: 'ready'});
   same(sent, [{apex: 'voice', on: true}]);
 

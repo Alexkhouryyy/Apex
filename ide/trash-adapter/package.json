@@ -1,0 +1,7 @@
+{
+  "name": "trash",
+  "version": "7.2.0-apex.0",
+  "private": true,
+  "license": "MIT",
+  "main": "index.cjs"
+}

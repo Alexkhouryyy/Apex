@@ -152,8 +152,7 @@ class TestFallbackCreate:
             resilience.fallback_create([{"role": "user", "content": "hi"}])
 
     def test_converts_list_content_to_text(self, monkeypatch, test_db):
-        """Verifies message conversion and call path without a real API call or real openai package."""
-        import sys
+        """Use the SDK's real configuration types while capturing the outgoing messages."""
         import config
         monkeypatch.setattr(config, "OPENROUTER_API_KEY", "fake-key")
         monkeypatch.setattr(config, "FALLBACK_MODEL", "test/model")
@@ -183,10 +182,7 @@ class TestFallbackCreate:
             def __init__(self, **_):
                 self.chat = FakeChat()
 
-        # Inject a fake openai module so resilience.py's `from openai import OpenAI` succeeds
-        fake_openai = type(sys)("openai")
-        fake_openai.OpenAI = FakeOpenAI
-        monkeypatch.setitem(sys.modules, "openai", fake_openai)
+        monkeypatch.setattr(openai, "OpenAI", FakeOpenAI)
 
         messages = [
             {"role": "user", "content": [

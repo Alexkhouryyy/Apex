@@ -309,6 +309,16 @@ def test_a_busy_companion_never_makes_the_turn_wait(monkeypatch):
         release.set()
 
 
+@pytest.fixture
+def fresh_voice_status(monkeypatch):
+    from agent import live_status
+
+    # A full suite can outlast the launcher's twenty-minute startup window.
+    monkeypatch.setattr(live_status, '_BOOT', live_status.time.monotonic())
+    monkeypatch.setattr(live_status, '_voice', dict(live_status._voice, seen=False))
+    return live_status
+
+
 @pytest.mark.parametrize('health, error, env, expected', [
     ({'service': 'apex-qwen', 'model_loaded': True}, None, '', 'READY'),
     ({'service': 'apex-qwen', 'model_loaded': False}, None, '', 'WARMING'),
@@ -318,10 +328,9 @@ def test_a_busy_companion_never_makes_the_turn_wait(monkeypatch):
     (None, ConnectionRefusedError(), 'starting', 'STARTING'),
     (None, TimeoutError('timed out'), '', 'NOT_ANSWERING'),
 ])
-def test_voice_states_are_told_apart(monkeypatch, health, error, env, expected):
-    from agent import live_status
+def test_voice_states_are_told_apart(monkeypatch, fresh_voice_status, health, error, env, expected):
     monkeypatch.setenv('APEX_LOCAL_VOICE', env)
-    assert live_status.classify(health, error) == getattr(live_status, expected)
+    assert fresh_voice_status.classify(health, error) == getattr(fresh_voice_status, expected)
 
 
 def test_the_voice_check_is_cached_and_never_stalls_a_turn(monkeypatch):
@@ -573,14 +582,18 @@ def test_stuck_voice_probes_never_pile_up(monkeypatch):
     _time.sleep(0.2)
 
 
-def test_a_voice_that_crashed_after_answering_is_not_called_starting(monkeypatch):
-    from agent import live_status
+def test_a_voice_that_crashed_after_answering_is_not_called_starting(monkeypatch, fresh_voice_status):
     monkeypatch.setenv('APEX_LOCAL_VOICE', 'starting')
-    monkeypatch.setattr(live_status, '_voice', {'at': 0.0, 'state': '', 'thread': None, 'gen': 0, 'since': 0.0,
-                                                'misses': 0, 'seen': False})
-    assert live_status.classify(error=ConnectionRefusedError()) == live_status.STARTING
-    live_status._voice['seen'] = True
-    assert live_status.classify(error=ConnectionRefusedError()) == live_status.NOT_RUNNING
+    assert fresh_voice_status.classify(error=ConnectionRefusedError()) == fresh_voice_status.STARTING
+    fresh_voice_status._voice['seen'] = True
+    assert fresh_voice_status.classify(error=ConnectionRefusedError()) == fresh_voice_status.NOT_RUNNING
+
+
+def test_unanswered_voice_leaves_starting_state_at_deadline(monkeypatch, fresh_voice_status):
+    monkeypatch.setenv('APEX_LOCAL_VOICE', 'starting')
+    monkeypatch.setattr(fresh_voice_status, '_BOOT',
+                        fresh_voice_status._BOOT - fresh_voice_status.STARTING_WINDOW)
+    assert fresh_voice_status.classify(error=ConnectionRefusedError()) == fresh_voice_status.NOT_RUNNING
 
 
 def test_companion_hotkeys_are_not_listed_when_they_did_not_start(monkeypatch):

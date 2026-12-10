@@ -14,6 +14,8 @@ visibly stops being fine. So the test makes reading a note raise, and asserts
 search still answers.
 """
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import numpy as np
 import pytest
@@ -37,6 +39,32 @@ def write(root: Path, folder: str, name: str, body: str) -> Path:
     p = root / folder / f"{name}.md"
     p.write_text(f"---\ntitle: {name}\ncreated: 2026-01-01\n---\n\n{body}\n")
     return p
+
+
+@pytest.mark.parametrize("full_reindex", [False, True])
+def test_slow_embedding_cannot_replace_a_newer_revision(a_vault, monkeypatch, full_reindex):
+    note = write(a_vault, "Notes", "Shared", "first")
+    started, release = Event(), Event()
+
+    def embed(title, body):
+        if body == "first":
+            started.set()
+            assert release.wait(10)
+        return None
+
+    monkeypatch.setattr(vi, "embed_text", embed)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(vi.reindex) if full_reindex else pool.submit(vi.index_note, note)
+        try:
+            assert started.wait(10)
+            vault.append_note("Shared", "second")
+        finally:
+            release.set()
+        pending.result(timeout=10)
+    with longterm._conn() as conn:
+        digest, excerpt = conn.execute("SELECT content_hash, excerpt FROM vault_index").fetchone()
+    assert digest == vi.hash_of(note.read_text(encoding="utf-8"))
+    assert excerpt == "first second"
 
 
 class _FakeModel:

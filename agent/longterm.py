@@ -20,6 +20,7 @@ import time
 import json
 import threading
 from agent.incident_replay import boundary
+from agent.state_lock import vault_writer
 from contextlib import contextmanager
 from typing import Optional, TYPE_CHECKING
 
@@ -620,12 +621,19 @@ def save_memory_entry(
         return "Rejected: content matches security pattern."
 
     _APEX_MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+    with vault_writer(_APEX_MEMORY_DIR.parent):
+        return _edit_memory_file(path, limit, action, content, old_text)
+
+
+def _edit_memory_file(path: _Path, limit: int, action: str, content: str, old_text: str | None) -> str:
     current = _text_file.read_text(path).strip() if path.exists() else ""
 
     if action == "add":
         entry = (content or "").strip()
         if not entry:
             return "No content to add."
+        if len(entry) > limit:
+            return f"Too long to add: {len(entry)}/{limit} chars."
         if entry in current:
             return "Duplicate — entry already exists."
         separator = " § " if current else ""
@@ -635,7 +643,7 @@ def save_memory_entry(
             while parts and len(" § ".join(parts) + " § " + entry) > limit:
                 parts.pop(0)
             proposed = (" § ".join(parts) + (" § " if parts else "") + entry).strip(" §")
-        path.write_text(proposed, encoding='utf-8')
+        _text_file.replace_text(path, proposed)
         return f"Added. [{len(proposed)}/{limit} chars used]"
 
     if action == "replace":
@@ -646,7 +654,7 @@ def save_memory_entry(
         proposed = current.replace(old_text, (content or "").strip(), 1).strip()
         if len(proposed) > limit:
             return f"Too long after replace: {len(proposed)}/{limit} chars."
-        path.write_text(proposed, encoding='utf-8')
+        _text_file.replace_text(path, proposed)
         return "Replaced."
 
     if action == "remove":
@@ -655,7 +663,7 @@ def save_memory_entry(
         if old_text not in current:
             return f"Not found: {old_text!r}"
         parts = [p.strip() for p in current.split("§") if p.strip() and old_text not in p]
-        path.write_text(" § ".join(parts), encoding='utf-8')
+        _text_file.replace_text(path, " § ".join(parts))
         return "Removed."
 
     return f"Unknown action: {action!r}"

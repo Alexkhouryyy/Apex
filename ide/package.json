@@ -38,7 +38,9 @@
     "@theia/userstorage": "1.76.0",
     "@theia/vsx-registry": "1.76.0",
     "@theia/workspace": "1.76.0",
-    "@xhmikosr/decompress": "11.1.4"
+    "@xhmikosr/decompress": "11.1.4",
+    "trash": "10.1.1",
+    "decompress": "file:archive-adapter"
   },
   "devDependencies": {
     "@theia/cli": "1.76.0"
@@ -58,9 +60,22 @@
     }
   },
   "overrides": {
-    "decompress": "file:archive-adapter",
-    "dompurify": "3.4.16",
+    "decompress": "$decompress",
+    "dompurify": "3.5.1",
     "uuid": "11.1.1",
-    "@tootallnate/once": "2.0.1"
+    "@tootallnate/once": "2.0.1",
+    "engine.io-client": {
+      "ws": "8.23.2"
+    },
+    "@theia/filesystem": {
+      "trash": "file:../../../trash-adapter"
+    },
+    "minimatch@^10.0.0": "11.0.12",
+    "opfs-worker": {
+      "minimatch": "11.0.12"
+    },
+    "rimraf@5.0.10": {
+      "glob": "14.0.9"
+    }
   }
 }

@@ -268,7 +268,13 @@ MODEL_PRICING = {
     "claude-sonnet-4-6":         {"input": 3.0,   "output": 15.0,  "cache_read": 0.30, "cache_create": 3.75},
     "claude-haiku-4-5":          {"input": 1.0,   "output": 5.0,   "cache_read": 0.10, "cache_create": 1.25},
     "claude-haiku-4-5-20251001": {"input": 1.0,   "output": 5.0,   "cache_read": 0.10, "cache_create": 1.25},
-    # OpenAI
+    # OpenAI standard text rates, USD per million tokens. Long-context and
+    # service-tier rates can differ; MODEL_PRICING_JSON can override these.
+    # https://github.com/BerriAI/litellm/blob/08c7004d8f2857dbb03e4770417c4384c9528d21/model_prices_and_context_window.json
+    "gpt-6.2-astra":             {"input": 8.00,  "output": 40.0,  "cache_read": 0.40, "cache_create": 10.0},
+    "gpt-6.2-sol":               {"input": 2.00,  "output": 10.0,  "cache_read": 0.10, "cache_create": 2.50},
+    "gpt-6.1-terra":             {"input": 1.00,  "output": 5.00,  "cache_read": 0.05, "cache_create": 1.25},
+    "gpt-6-luna":                {"input": 0.10,  "output": 0.50,  "cache_read": 0.01, "cache_create": 0.125},
     "gpt-5.1":                   {"input": 1.25,  "output": 10.0,  "cache_read": 0.125,"cache_create": 0.0},
     "gpt-5":                     {"input": 1.25,  "output": 10.0,  "cache_read": 0.125,"cache_create": 0.0},
     "gpt-5-mini":                {"input": 0.25,  "output": 2.0,   "cache_read": 0.025,"cache_create": 0.0},

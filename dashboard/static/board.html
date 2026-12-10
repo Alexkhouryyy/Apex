@@ -364,10 +364,13 @@ function openPartner() {
 // already sends what you point at and hold with every message. Voice turns
 // on its talk-only mode — hands-free, Celine, interrupt by talking — shrunk
 // to a strip, by message rather than by reaching into its page.
-let voiceOn = false, partnerReady = false, partnerQueue = [];
+let voiceOn = false, partnerReady = false, referenceReady = false, partnerQueue = [];
 function tellPartner(msg) {
   const frame = document.querySelector('#partner-panel iframe');
-  if (!partnerReady || !frame.contentWindow) { partnerQueue.push(msg); return; }
+  // A local preview can be staged during connection. Keep commands in order
+  // if an earlier voice or chat action is still waiting for the server.
+  const localPreview = msg.apex === 'design-reference' && referenceReady && !partnerQueue.length;
+  if ((!partnerReady && !localPreview) || !frame.contentWindow) { partnerQueue.push(msg); return; }
   frame.contentWindow.postMessage(msg, location.origin);
 }
 function setVoice(on) {
@@ -426,8 +429,9 @@ addEventListener('message', ev => {
   const frame = document.querySelector('#partner-panel iframe');
   if (ev.origin !== location.origin || !frame || ev.source !== frame.contentWindow) return;
   const m = ev.data || {};
-  if (m.apex === "ready") {
-    partnerReady = true;
+  if (m.apex === 'reference-ready' || m.apex === 'ready') {
+    referenceReady = true;
+    partnerReady = m.apex === 'ready';
     const queued = partnerQueue; partnerQueue = [];
     for (const q of queued) tellPartner(q);
   } else if (m.apex === "voice-state") {

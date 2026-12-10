@@ -33,7 +33,7 @@ def init_db() -> None:
         c.execute("CREATE INDEX IF NOT EXISTS idx_devices_seen ON devices(last_seen DESC)")
 
 
-def touch(device_id: str, *, label: str = "", kind: str = "web", user_agent: str = "") -> None:
+def touch(device_id: str, *, label: str = "", kind: str = "", user_agent: str = "") -> None:
     """Upsert a device and refresh its heartbeat. No-op on empty id."""
     if not device_id:
         return
@@ -46,10 +46,10 @@ def touch(device_id: str, *, label: str = "", kind: str = "web", user_agent: str
             ON CONFLICT(device_id) DO UPDATE SET
                 last_seen=excluded.last_seen,
                 label=CASE WHEN excluded.label != '' THEN excluded.label ELSE devices.label END,
-                kind=CASE WHEN excluded.kind != '' THEN excluded.kind ELSE devices.kind END,
+                kind=COALESCE(NULLIF(?, ''), devices.kind),
                 user_agent=CASE WHEN excluded.user_agent != '' THEN excluded.user_agent ELSE devices.user_agent END
             """,
-            (device_id, label, kind, user_agent, now, now),
+            (device_id, label, kind or "web", user_agent, now, now, kind),
         )
 
 

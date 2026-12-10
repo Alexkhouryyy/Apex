@@ -1,4 +1,4 @@
-"""Hermes-backed, per-path cross-process leases for participating SQLite writers."""
+"""Hermes-backed, per-path cross-process leases for persistent writers."""
 from contextlib import contextmanager
 from pathlib import Path
 import threading
@@ -19,3 +19,8 @@ def writer(path, timeout=10):
     with file_lock._file_lock(Path(target + ".write.lock"), holder, timeout,
                               "Persistent writer lease timed out; operation was not retried"):
         yield
+
+
+def vault_writer(root):
+    """Serialize short Markdown updates with one lock file per vault."""
+    return writer(Path(root) / ".apex-vault")

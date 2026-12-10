@@ -6,6 +6,7 @@ import time
 import config
 
 _model = None
+_model_lock = threading.Lock()
 
 
 def _transcribe(audio: np.ndarray) -> str:
@@ -42,12 +43,13 @@ def _transcribe_openai(audio: np.ndarray) -> str:
 
 def _get_model():
     global _model
-    if _model is None:
-        from faster_whisper import WhisperModel
-        print(f"[STT] Loading Whisper '{config.WHISPER_MODEL}' model...")
-        _model = WhisperModel(config.WHISPER_MODEL, device=config.WHISPER_DEVICE, compute_type="int8")
-        print("[STT] Model ready.")
-    return _model
+    with _model_lock:
+        if _model is None:
+            from faster_whisper import WhisperModel
+            print(f"[STT] Loading Whisper '{config.WHISPER_MODEL}' model...")
+            _model = WhisperModel(config.WHISPER_MODEL, device=config.WHISPER_DEVICE, compute_type="int8")
+            print("[STT] Model ready.")
+        return _model
 
 
 def listen() -> str:
@@ -56,7 +58,6 @@ def listen() -> str:
 
     audio_queue: queue.Queue = queue.Queue()
     recording = []
-    stop_event = threading.Event()
 
     def callback(indata, frames, time_info, status):
         audio_queue.put(indata.copy())
@@ -159,7 +160,6 @@ def listen_streaming(
     total_duration = 0.0
     has_speech = False
     last_partial = ""
-    second_last_partial = None
     last_partial_at = time.time()
     stable_streak = 0
 
@@ -192,7 +192,6 @@ def listen_streaming(
                             on_partial(partial)
                         except Exception:
                             pass
-                    second_last_partial = last_partial
                     last_partial = partial
                     stable_streak = 0
                 elif partial == last_partial and partial:
@@ -239,7 +238,7 @@ def listen_for_wake_word(wake_words: list[str] = None) -> str:
         buf = []
 
         def callback(indata, frames, time_info, status):
-            audio_queue.get if False else audio_queue.put(indata.copy())
+            audio_queue.put(indata.copy())
 
         with sd.InputStream(
             samplerate=config.SAMPLE_RATE,

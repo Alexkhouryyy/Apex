@@ -148,6 +148,9 @@
       stopSpeech();
     }
   });
+  // The preview only needs the local composer. Voice and chat still wait for
+  // the authenticated boot before the board sends their commands.
+  if (workspace === 'board') toParent({apex: 'reference-ready'});
   // Tap to ask: the board says which object was tapped. The server already
   // knows it as "this" (the tap marks it pointed and selected), so the
   // question names it only so the transcript reads as what happened.

@@ -200,11 +200,16 @@ def _check(engine: str) -> dict:
     if p.returncode == 0 and re.search(r'^Logged in using ChatGPT\b', out, re.M):
         return {'ok': True, 'why': '', 'how': '', 'plan': 'ChatGPT'}
     m = re.search(r'^Logged in using (.+)$', out, re.M)
-    if m:                                  # an API key, Bedrock, an access token...: not your ChatGPT plan
+    if re.search(r'^API key configured\b', out, re.M):
+        # Newer CLIs defer authenticating the configured key until a request.
+        why = 'has an API key configured, which bills API credits'
+    elif m:                                # an API key, Bedrock, an access token...: not your ChatGPT plan
         how = re.sub(r'\s+-\s+\S+$', '', m[1].strip())       # never echo a key, even masked
-        return {'ok': False, 'why': f'is signed in with {how}, which is not your ChatGPT plan',
-                'how': 'Run `codex logout`, then `codex login` and choose "Sign in with ChatGPT".'}
-    return {'ok': False, 'why': 'is not signed in', 'how': HOW[engine]}
+        why = f'is signed in with {how}, which is not your ChatGPT plan'
+    else:
+        return {'ok': False, 'why': 'is not signed in', 'how': HOW[engine]}
+    return {'ok': False, 'why': why,
+            'how': 'Run `codex logout`, then `codex login` and choose "Sign in with ChatGPT".'}
 
 
 # ---------------------------------------------------------------- outcomes

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Setup helper for the voice AI agent.
-set -e
+set -eo pipefail
 
 cd "$(dirname "$0")"
 
@@ -8,7 +8,7 @@ echo "==> Voice AI Agent setup"
 
 # 1. Python deps
 echo "==> Installing Python dependencies..."
-pip3 install -r requirements.txt
+python3 -m pip install -r requirements.txt
 
 # 2. System deps (Linux only)
 if [[ "$(uname)" == "Linux" ]]; then
@@ -34,18 +34,14 @@ if [[ ! -f .env ]]; then
     cp .env.example .env
     echo ""
     echo "==> Created .env from template."
-    echo "    Open .env and add your ANTHROPIC_API_KEY before running."
+    echo "    Open .env to configure your model."
     echo ""
 else
     echo "==> .env exists, leaving it alone."
 fi
 
-# 5. Verify key
-if grep -q "your_key_here" .env 2>/dev/null; then
-    echo "WARNING: ANTHROPIC_API_KEY still set to placeholder in .env"
-    echo "         Edit .env and add your real key."
-    exit 1
-fi
+# 5. Check the selected model's settings.
+python3 -m scripts.setup_model_key --check
 
 echo "==> Setup complete."
 echo ""

@@ -56,18 +56,9 @@ try {
         Write-Host ""
     }
 
-    # 4. API key
-    $envFile = Join-Path $scriptDir ".env"
-    $needKey = (-not (Test-Path $envFile)) -or ((Get-Content $envFile -Raw) -match "your_key_here")
-    if ($needKey) {
-        Write-Host "  Apex needs your Anthropic API key (asked once)."
-        Write-Host "  Get one at https://console.anthropic.com/settings/keys"
-        Write-Host ""
-        $key = Read-Host "  Paste your key and press Enter"
-        "ANTHROPIC_API_KEY=$key" | Out-File $envFile -Encoding ascii
-        Write-Host "  Saved."
-        Write-Host ""
-    }
+    # 4. First-run model selection
+    & $vpy -m scripts.setup_model_key
+    if ($LASTEXITCODE -ne 0) { throw "Model setup failed - see the errors above." }
 
     # 5. Launch
     Write-Host "  Starting Apex. Type 'quit' to exit."

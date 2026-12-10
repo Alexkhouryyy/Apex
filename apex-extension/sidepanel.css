@@ -3,6 +3,7 @@
   --text: #d7dde8; --mute: #8892a6; --accent: #6cf; --accent-2: #8a7cff;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0; font-family: -apple-system, system-ui, sans-serif; font-size: 14px;
   background: var(--bg); color: var(--text);

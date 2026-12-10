@@ -76,6 +76,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DB_PATH = os.getenv("RELAY_SERVER_DB", "relay.db")
@@ -93,13 +94,17 @@ PC_PROXY = os.getenv("RELAY_PC_PROXY", "")
 
 def connect(path: str | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path or DB_PATH, timeout=10.0)
-    conn.execute("PRAGMA busy_timeout=5000")
-    conn.execute("PRAGMA journal_mode=WAL")
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.Error:
+        conn.close()
+        raise
     return conn
 
 
 def init_db(path: str | None = None) -> None:
-    with connect(path) as c:
+    with closing(connect(path)) as c:
         # Sealed bytes only. There is no column here for anything readable, and
         # that is the schema making the promise rather than a comment doing it.
         c.execute("""
@@ -312,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(n) if n else b""
 
     def _conn(self):
-        return connect(self.db_path)
+        return closing(connect(self.db_path))
 
     def _page(self):
         body = PHONE_PAGE.encode()

@@ -11,6 +11,10 @@ on:
     branches: [main]
   workflow_dispatch: {}
 
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   code-ide:
     strategy:
@@ -53,6 +57,11 @@ jobs:
         run: |
           export NODE_PATH="$RUNNER_TEMP/ide-browser/node_modules"
           APEX_DESIGN_ARTIFACTS="$RUNNER_TEMP/ide-acceptance/design" node scripts/check_design_workbench_browser.cjs
+      - name: Offline dashboard shell
+        shell: bash
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/ide-browser/node_modules"
+          node scripts/check_offline_shell_browser.cjs
       - name: Package and install the Windows IDE bundle
         if: runner.os == 'Windows'
         shell: bash
@@ -126,14 +135,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt -r requirements-research.txt
 
-      - name: Run tests
-        env:
-          # A placeholder, not a real key. Several tests import main.py
-          # directly, and main.py exits at import time if this is empty — no
-          # test in the suite makes a real Anthropic API call, so any
-          # non-empty string satisfies it.
-          ANTHROPIC_API_KEY: sk-ant-placeholder-for-ci-tests-only
-        run: python -m pytest -q
+      - name: Run tests with isolated storage and settings
+        run: python -X utf8 scripts/run_tests.py
 
       - name: Boot smoke test
         env:
@@ -148,6 +151,8 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/apex-ui-check" --no-audit --no-fund jsdom@30.0.1
           export NODE_PATH="$RUNNER_TEMP/apex-ui-check/node_modules"
+          node scripts/check_extension_ui.cjs
+          node scripts/check_apocalypse_ui.cjs
           node --check dashboard/static/app.js
           node scripts/check_budget_ui.cjs
           node --check dashboard/static/companion.js

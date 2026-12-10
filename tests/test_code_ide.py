@@ -154,6 +154,41 @@ def test_session_end_closes_ide_before_removing_worktree(lab, monkeypatch, actio
     assert closed == [True] and not Path(s['worktree']).exists()
 
 
+def test_bundled_trash_adapter_forwards_literal_paths_and_failures(tmp_path):
+    import shutil
+    import subprocess
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node is required for the IDE adapter')
+    app = Path(__file__).resolve().parents[1] / 'ide'
+    modules = tmp_path / 'node_modules'
+    filesystem = modules / '@theia' / 'filesystem'
+    shutil.copytree(app / 'trash-adapter', filesystem / 'node_modules' / 'trash')
+    bridge = modules / '@apex' / 'ide-bridge'
+    bridge.mkdir(parents=True)
+    shutil.copyfile(app / 'apex-extension' / 'package.json', bridge / 'package.json')
+    upstream = modules / 'trash'
+    upstream.mkdir()
+    (upstream / 'package.json').write_text('{"main":"index.mjs"}')
+    (upstream / 'index.mjs').write_text("""
+export default async function trash(path, options) {
+    if (path === 'locked') throw new Error('File is locked');
+    return {path, options};
+}
+""")
+    script = """
+const assert = require('node:assert/strict');
+const trash = require('trash');
+(async () => {
+    const path = 'some folder/name [1].txt';
+    assert.deepEqual(await trash(path), {path, options: {glob: false}});
+    await assert.rejects(trash('locked'), /File is locked/);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    subprocess.run([node, '-e', script], cwd=filesystem, check=True, timeout=10)
+
+
 def test_archive_installer_refuses_traversal(tmp_path):
     import shutil
     import subprocess

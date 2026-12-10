@@ -6,6 +6,8 @@ swap providers by changing self._model without touching any other code.
 from __future__ import annotations
 import json
 import os
+import threading
+import time
 from typing import Any
 from agent.apocalypse import OfflineUnavailable
 from agent.incident_replay import boundary
@@ -560,6 +562,17 @@ class MissingProviderKey(RuntimeError):
     """Raised instead of letting the SDK name the wrong environment variable."""
 
 
+def _provider_base_url(provider_name: str) -> str | None:
+    import config
+    if provider_name == "deepseek":
+        return getattr(config, "DEEPSEEK_BASE_URL", "") or DEEPSEEK_BASE_URL
+    if provider_name == "ollama":
+        return config.OLLAMA_BASE_URL
+    if provider_name == "gemini":
+        return GEMINI_BASE_URL
+    return None
+
+
 def get_client(model: str):
     """Return a provider client (Anthropic SDK or OpenAIAdapter) for a model."""
     import config
@@ -581,16 +594,12 @@ def get_client(model: str):
     if p == "anthropic":
         import anthropic
         return anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY, max_retries=config.API_MAX_RETRIES)
-    if p == "gemini":
-        return OpenAIAdapter(config.GEMINI_API_KEY, base_url=GEMINI_BASE_URL)
-    if p == "deepseek":
-        return OpenAIAdapter(config.DEEPSEEK_API_KEY,
-                             base_url=getattr(config, "DEEPSEEK_BASE_URL", "")
-                                      or DEEPSEEK_BASE_URL)
+    if p in ("gemini", "deepseek"):
+        return OpenAIAdapter(getattr(config, key_name), base_url=_provider_base_url(p))
     if p == "ollama":
         # Ollama exposes an OpenAI-compatible API; no real key needed.
         # strip_prefix removes "ollama/" so the model name reaches Ollama correctly.
-        return OpenAIAdapter("ollama", base_url=config.OLLAMA_BASE_URL, strip_prefix="ollama/")
+        return OpenAIAdapter("ollama", base_url=_provider_base_url(p), strip_prefix="ollama/")
     return OpenAIAdapter(config.OPENAI_API_KEY)
 
 
@@ -601,70 +610,63 @@ def get_client(model: str):
 # instead of guessing: a model string invented from memory is a 404, and an
 # invented price silently breaks the budget cap.
 
-_DISCOVERED: dict[str, set[str]] = {}
-_DISCOVERED_AT: dict[str, float] = {}
+# Catalogue requests can arrive together from multiple dashboard clients. Each
+# provider has an independent lock so one slow endpoint only delays its readers.
+_DISCOVERY_LOCKS = {name: threading.Lock() for name in PROVIDER_KEY_NAMES}
+_DISCOVERED: dict[tuple[str, str | None], tuple[float, set[str]]] = {}
 DISCOVERY_TTL_S = 3600.0
+DISCOVERY_RETRY_S = 5.0
 
 
 def discover(provider_name: str, force: bool = False) -> set[str]:
-    """Model IDs this provider currently serves. Empty set on any failure.
-
-    Fails soft on purpose: no key, no network, or an endpoint that does not
-    implement /models must degrade to "I could not check", never to an
-    exception in a model picker.
-    """
-    import time
-
+    """Return the provider's advertised model IDs, or an empty set on failure."""
     import config
-
     from agent import apocalypse
-    if apocalypse.enabled() and provider_name != 'ollama':
+
+    if apocalypse.enabled() and provider_name != "ollama":
+        return set()
+    if provider_name not in PROVIDER_KEY_NAMES:
+        return set()
+    key = "ollama" if provider_name == "ollama" else getattr(config, PROVIDER_KEY_NAMES[provider_name])
+    if not key:
         return set()
 
-    now = time.time()
-    if (not force and provider_name in _DISCOVERED
-            and now - _DISCOVERED_AT.get(provider_name, 0) < DISCOVERY_TTL_S):
-        return _DISCOVERED[provider_name]
+    base_url = _provider_base_url(provider_name)
+    cache_key = (provider_name, base_url)
+    with _DISCOVERY_LOCKS[provider_name]:
+        cached = _DISCOVERED.get(cache_key)
+        if cached and not force and time.monotonic() < cached[0]:
+            return cached[1].copy()
+        try:
+            found = _fetch_model_ids(provider_name, key, base_url)
+            ttl = DISCOVERY_TTL_S
+        except Exception:
+            if cached and time.monotonic() < cached[0]:
+                return set()  # A failed refresh leaves the still-valid entry intact.
+            # Keep a temporarily unavailable provider from serially retrying
+            # once for every waiting reader. An explicit refresh can retry now.
+            found = set()
+            ttl = DISCOVERY_RETRY_S
+        _DISCOVERED[cache_key] = (time.monotonic() + ttl, found)
+        return found.copy()
 
-    try:
-        if provider_name == "anthropic":
-            if not config.ANTHROPIC_API_KEY:
-                return set()
-            import anthropic
-            client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
-            found = {m.id for m in client.models.list(limit=100)}
-        elif provider_name == "ollama":
-            from openai import OpenAI
-            oai = OpenAI(api_key="ollama", base_url=config.OLLAMA_BASE_URL)
-            # Re-prefix: Apex addresses local models as ollama/<name>, and the
-            # daemon reports the bare name.
-            found = {f"ollama/{m.id}" for m in oai.models.list().data}
-        elif provider_name in ("openai", "gemini", "deepseek"):
-            key = {"openai": config.OPENAI_API_KEY,
-                   "gemini": config.GEMINI_API_KEY,
-                   "deepseek": config.DEEPSEEK_API_KEY}[provider_name]
-            if not key:
-                return set()
-            base = {"openai": None, "gemini": GEMINI_BASE_URL,
-                    "deepseek": DEEPSEEK_BASE_URL}[provider_name]
-            from openai import OpenAI
-            oai = OpenAI(api_key=key, base_url=base)
-            found = {m.id for m in oai.models.list().data}
-        else:
-            return set()
-    except Exception:
-        return set()
 
-    # Gemini reports ids as "models/gemini-3-pro"; Apex uses the bare name.
-    found = {m.split("/", 1)[1] if m.startswith("models/") else m for m in found}
-    _DISCOVERED[provider_name] = found
-    _DISCOVERED_AT[provider_name] = now
-    return found
+def _fetch_model_ids(provider_name: str, key: str, base_url: str | None) -> set[str]:
+    if provider_name == "anthropic":
+        from anthropic import Anthropic
+        with Anthropic(api_key=key, timeout=5.0, max_retries=0) as client:
+            return {m.id for m in client.models.list(limit=100)}
+
+    from openai import OpenAI
+    with OpenAI(api_key=key, base_url=base_url, timeout=5.0, max_retries=0) as client:
+        ids = {m.id for m in client.models.list().data}
+    if provider_name == "ollama":
+        return {f"ollama/{model}" for model in ids}
+    return {model.removeprefix("models/") for model in ids}
 
 
 def discover_all(force: bool = False) -> dict[str, set[str]]:
-    return {p: discover(p, force)
-            for p in ("anthropic", "openai", "gemini", "deepseek", "ollama")}
+    return {name: discover(name, force) for name in _DISCOVERY_LOCKS}
 
 
 def is_usable(model: str) -> bool:

@@ -69,8 +69,9 @@ def focus_point(frame, shapes):
     else:                                         # box, ellipse, polygon, label: its centre
         nx = sum(p[0] for p in points) / len(points)
         ny = sum(p[1] for p in points) / len(points)
-    return (int(round(frame['left'] + nx * frame['width'])),
-            int(round(frame['top'] + ny * frame['height'])))
+    # Match the overlay's pixel coordinates, including the last pixel of a monitor.
+    return (frame['left'] + round(nx * (frame['width'] - 1)),
+            frame['top'] + round(ny * (frame['height'] - 1)))
 
 
 def focus_points(frame, shapes):
