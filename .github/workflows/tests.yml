@@ -66,6 +66,8 @@ jobs:
         shell: bash
         run: |
           export NODE_PATH="$RUNNER_TEMP/ide-browser/node_modules"
+          node scripts/check_first_task_browser.cjs
+          node scripts/check_first_task_browser.cjs --served
           APEX_WORK_REVIEW_ARTIFACTS="$RUNNER_TEMP/ide-acceptance/work-review" node scripts/check_work_review_browser.cjs
       - name: Package and install the Windows IDE bundle
         if: runner.os == 'Windows'

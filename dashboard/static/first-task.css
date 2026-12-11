@@ -1,0 +1,31 @@
+:root { color-scheme: dark; font: 100%/1.5 "Inter", system-ui, sans-serif; color: #e7eeea; background: #10221c; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 66rem; margin: 0 auto; padding: 1.4rem clamp(1rem, 4vw, 3rem) 3rem; }
+header, .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; }
+header { border-bottom: 1px solid #476154; padding-bottom: 1rem; }
+a { color: #a5ebc5; }
+h1 { margin: 2rem 0 .5rem; font-size: clamp(2rem, 5vw, 3.3rem); line-height: 1.08; }
+.intro { max-width: 67ch; margin: 0 0 1.3rem; }
+.workspace { display: grid; grid-template-columns: 1.15fr 1fr; gap: 1rem; margin-top: 1rem; }
+section { min-width: 0; background: #182d25; border: 1px solid #456053; border-radius: .65rem; padding: clamp(1rem, 3vw, 1.6rem); }
+h2 { margin: 0 0 1rem; }
+label { display: block; font-weight: 650; margin-bottom: .3rem; }
+select, button, textarea { max-width: 100%; border: 1px solid #688477; border-radius: .35rem; font: inherit; padding: .45rem .65rem; }
+select, textarea { background: #10221c; color: inherit; }
+textarea, pre { font: .94rem/1.5 "IBM Plex Mono", ui-monospace, monospace; }
+textarea { width: 100%; resize: vertical; }
+button { cursor: pointer; background: #a5ebc5; color: #11251b; font-weight: 650; }
+button.secondary { background: transparent; color: #e7eeea; }
+button:disabled { opacity: .55; cursor: default; }
+.actions { justify-content: flex-start; }
+ul { padding: 0; list-style: none; }
+li { border-top: 1px solid #476154; padding: .65rem 0; }
+li span { display: block; }
+.pass { color: #a5ebc5; }
+.fail { color: #ffbda3; }
+details { margin-bottom: .8rem; }
+summary { cursor: pointer; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+:focus-visible { outline: 3px solid #ffdc89; outline-offset: 2px; }
+@media (max-width: 42rem) { .workspace { grid-template-columns: 1fr; } }

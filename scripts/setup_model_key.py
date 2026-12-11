@@ -38,13 +38,20 @@ def setup(env_path: Path, *, check_only: bool = False) -> bool:
             return True
         print("Choose a model provider for Apex:\n"
               "  1  DeepSeek   - https://platform.deepseek.com/api_keys\n"
-              "  2  Anthropic  - https://console.anthropic.com/settings/keys")
-        choice = input("Type 1 or 2 and press Enter: ").strip()
-        while choice not in {"1", "2"}:
-            choice = input("Type 1 for DeepSeek or 2 for Anthropic: ").strip()
-        if choice == "1":
-            changes["AGENT_MODEL"] = "deepseek-flash"
-            key_name = PROVIDER_KEY_NAMES["deepseek"]
+              "  2  Anthropic  - https://console.anthropic.com/settings/keys\n"
+              "  3  OpenAI     - https://platform.openai.com/api-keys")
+        choices = {"1": ("deepseek", "deepseek-flash"), "2": ("anthropic", None),
+                   "3": ("openai", "gpt-4o-mini")}
+        choice = input("Type 1, 2 or 3 and press Enter: ").strip()
+        while choice not in choices:
+            choice = input("Type 1 for DeepSeek, 2 for Anthropic or 3 for OpenAI: ").strip()
+        provider, selected_model = choices[choice]
+        key_name = PROVIDER_KEY_NAMES[provider]
+        if selected_model:
+            changes["AGENT_MODEL"] = selected_model
+        if _has_key(settings.get(key_name, "")):
+            set_keys(env_path, changes)
+            return True
     key = getpass(f"Paste {key_name} (hidden) and press Enter: ").strip()
     while not _has_key(key):
         key = getpass(f"A real {key_name} is required. Paste it and press Enter: ").strip()

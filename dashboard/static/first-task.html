@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Practice a Work review · Apex</title>
+  <link rel="icon" href="icons/apex-refined.svg">
+  <link rel="stylesheet" href="first-task.css">
+  <script defer src="first-task.js"></script>
+</head>
+<body>
+  <main>
+    <header><b>Apex / Work</b> <a id="next" href="../../docs/FIRST_TASK.md">First task guide</a></header>
+    <h1>Practice a Work review</h1>
+    <p class="intro">The first draft is missing a required heading. Inspect the checks, revise the draft and compare your retry. This practice runs in your browser and uses no API credits. Closing the page clears your attempts.</p>
+    <noscript>Enable JavaScript to edit the practice draft and run its checks.</noscript>
+    <label for="sample">Practice task</label>
+    <select id="sample">
+      <option value="release">Release notes</option>
+      <option value="meeting">Meeting recap</option>
+      <option value="decision">Decision memo</option>
+    </select>
+    <div class="workspace">
+      <section>
+        <h2>Draft</h2>
+        <label id="filename" for="draft">Markdown file</label>
+        <textarea id="draft" rows="10" spellcheck="true"></textarea>
+        <p id="criterion"></p>
+        <div class="actions"><button id="check">Check draft</button><button class="secondary" id="example">Append example revision</button></div>
+      </section>
+      <section>
+        <h2>Review</h2>
+        <label for="attempt">Checked attempt</label>
+        <select id="attempt"></select>
+        <p id="summary" role="status"></p>
+        <ul id="checks"></ul>
+        <details><summary>Read checked draft</summary><pre id="snapshot"></pre></details>
+        <a id="download" download>Download checked draft</a>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
