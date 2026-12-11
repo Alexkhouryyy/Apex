@@ -148,13 +148,14 @@ def test_windows_launchers_use_shared_model_setup(launcher):
     assert "-m scripts.setup_model_key" in script
 
 
-@pytest.mark.parametrize("choice,setting", [("1", "DEEPSEEK_API_KEY"), ("2", "ANTHROPIC_API_KEY")])
+@pytest.mark.parametrize("choice,setting", [("1", "DEEPSEEK_API_KEY"), ("2", "ANTHROPIC_API_KEY"), ("3", "OPENAI_API_KEY")])
 def test_first_run_preserves_settings_and_does_not_prompt_again(tmp_path, monkeypatch, choice, setting):
     from env_file import env_values
     from scripts import setup_model_key
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("AGENT_MODEL", raising=False)
     env = tmp_path / ".env"
     original = ("VOICEBOX_PROFILE=Céline\n" + FULL_ENV).encode("utf-16")
@@ -168,6 +169,8 @@ def test_first_run_preserves_settings_and_does_not_prompt_again(tmp_path, monkey
     assert settings[setting] == "test!key"
     if choice == "1":
         assert settings["AGENT_MODEL"] == "deepseek-flash"
+    if choice == "3":
+        assert settings["AGENT_MODEL"] == "gpt-4o-mini"
     assert settings["VOICEBOX_PROFILE"] == "Céline"
     assert settings["DASHBOARD_TOKEN"] == "test-dashboard-token"
     assert settings["VAPID_PRIVATE_KEY"] == "test-vapid-private-key"
@@ -281,3 +284,16 @@ def test_batch_files_reach_windows_with_crlf():
     attrs = (Path(__file__).resolve().parent.parent / ".gitattributes").read_text()
     for pattern in ("*.bat text eol=crlf", "*.cmd text eol=crlf"):
         assert pattern in attrs
+
+
+def test_first_run_openai_uses_inherited_key_without_copying_it(tmp_path, monkeypatch):
+    from env_file import env_values
+    from scripts import setup_model_key
+    for name in ("ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "AGENT_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-process-key")
+    env = tmp_path / ".env"
+    monkeypatch.setattr("builtins.input", lambda _: "3")
+    assert setup_model_key.setup(env)
+    assert env_values(env) == {"AGENT_MODEL": "gpt-4o-mini"}
+    assert setup_model_key.setup(env, check_only=True)

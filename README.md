@@ -13,6 +13,11 @@ into, not a chat log that forgets you between sessions.
 
 ## Quickstart
 
+**First time here?** On Windows, open `Apex.bat` in the project folder to set
+up a model and start the app. To try a review before installing anything,
+open `dashboard/static/first-task.html` from the downloaded project. It runs
+offline and uses no credits. [First task guide](docs/FIRST_TASK.md)
+
 ```bash
 pip install -r requirements.txt
 cp .env.example .env          # then fill in your keys
@@ -35,6 +40,7 @@ a local scripted model. [Testing guide](docs/TESTING.md)
 
 | What you want to do | Where to start |
 |---|---|
+| Help test the public beta and compare Apex with other agents | [Pilot tasks, release targets and comparison protocol](docs/PUBLIC_BETA.md) |
 | Tour Apex and see which features have been verified | [Guided tour](docs/USE_ALL_OF_APEX.md) · [Overview](docs/APEX_OVERVIEW.md) · [Capability matrix](docs/CAPABILITY_MATRIX.md) |
 | Edit and run a project from `/code` | [Code workspace](docs/CODE.md) · [Full IDE setup](ide/README.md) · [Windows acceptance checks](docs/CODE-WINDOWS-ACCEPTANCE.md) |
 | Organize work, read documents or compare models on tasks | [Work and projects](docs/WORK.md) · [Document sources](docs/DOCUMENTS.md) · [Task evaluations](docs/TASKS.md) |

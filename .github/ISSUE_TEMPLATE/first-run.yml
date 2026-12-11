@@ -1,0 +1,32 @@
+name: First-run feedback
+description: Report where you got stuck between downloading Apex and reviewing your first task.
+title: "[First run] "
+body:
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where did you get stuck?
+      options:
+        - Download or extract
+        - Open the offline practice
+        - Start the launcher
+        - Choose a model
+        - Open the dashboard
+        - Hand off a Work task
+        - Review, retry or accept a result
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Operating system and Apex version
+      placeholder: Windows 11, branch or release you downloaded
+    validations:
+      required: true
+  - type: textarea
+    id: observation
+    attributes:
+      label: What did you expect and what happened?
+      description: Include the last button or command you used. Remove keys, dashboard tokens, private task content and identifying file paths.
+    validations:
+      required: true
